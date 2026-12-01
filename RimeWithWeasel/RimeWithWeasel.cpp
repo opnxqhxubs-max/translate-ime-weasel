@@ -328,6 +328,8 @@ void RimeWithWeaselHandler::ClearComposition(WeaselSessionId ipc_id) {
   if (m_disabled)
     return;
   rime_api->clear_composition(to_session_id(ipc_id));
+  if (m_translate.find(ipc_id) != m_translate.end())
+    _TranslateReset(ipc_id);
   _UpdateUI(ipc_id);
   m_active_session = ipc_id;
 }
@@ -396,8 +398,19 @@ void RimeWithWeaselHandler::FocusOut(DWORD param, WeaselSessionId ipc_id) {
   if (m_ui)
     m_ui->Hide();
   m_active_session = 0;
-  if (!m_disabled && RIME_API_AVAILABLE(rime_api, cleanup_stale_sessions))
+  if (!m_disabled && RIME_API_AVAILABLE(rime_api, cleanup_stale_sessions)) {
     rime_api->cleanup_stale_sessions();
+    for (auto it = m_translate.begin(); it != m_translate.end();) {
+      auto sit = m_session_status_map.find(it->first);
+      if (sit == m_session_status_map.end() ||
+          !rime_api->find_session(sit->second.session_id)) {
+        m_translator->Cancel(it->first);
+        it = m_translate.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
 }
 
 void RimeWithWeaselHandler::UpdateInputPosition(RECT const& rc,
@@ -821,8 +834,10 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
       commit_text += text;
   }
   if (!translate_switch && !tr.buffer.empty()) {
-    // switched off with text still waiting: commit the original (SPEC 3.1)
-    commit_text = tr.buffer + commit_text;
+    // switched off with text still waiting: commit the original (SPEC 3.1),
+    // except in a password field where buffered text must never be committed.
+    if (!tr.password_field)
+      commit_text = tr.buffer + commit_text;
     _TranslateReset(ipc_id);
   } else if (translate_on && tr.pending_commit &&
              _TranslateCommit(ipc_id, tr.pending_which)) {
@@ -1705,6 +1720,18 @@ bool MatchesKey(const KeyEvent& ke, int keycode, int mask) {
   return a == b;
 }
 
+const size_t kMaxTranslateBuffer = 500;
+const size_t kMaxMenuTextLength = 1000;
+
+std::wstring ClipWide(const std::wstring& s, size_t max_len) {
+  if (s.size() <= max_len)
+    return s;
+  size_t n = max_len;
+  if (n > 0 && IS_HIGH_SURROGATE(s[n - 1]))
+    --n;
+  return s.substr(0, n) + L"…";
+}
+
 }  // namespace
 
 void RimeWithWeaselHandler::_LoadTranslateSettings(RimeConfig* config) {
@@ -1712,7 +1739,13 @@ void RimeWithWeaselHandler::_LoadTranslateSettings(RimeConfig* config) {
   rime_api->config_get_int(config, "translate/port", &port);
   rime_api->config_get_int(config, "translate/timeout_ms", &timeout_ms);
   rime_api->config_get_int(config, "translate/debounce_ms", &debounce_ms);
-  m_translator->Configure(port, timeout_ms, debounce_ms);
+  char token_file[MAX_PATH * 3] = {0};
+  std::wstring token_path;
+  if (rime_api->config_get_string(config, "translate/token_file", token_file,
+                                  sizeof(token_file) - 1)) {
+    token_path = u8tow(token_file);
+  }
+  m_translator->Configure(port, timeout_ms, debounce_ms, token_path);
   char key[64] = {0};
   if (rime_api->config_get_string(config, "translate/lang_cycle_key", key,
                                   sizeof(key) - 1)) {
@@ -1747,7 +1780,10 @@ void RimeWithWeaselHandler::SetPasswordField(WeaselSessionId ipc_id,
                                              bool password) {
   if (m_session_status_map.find(ipc_id) == m_session_status_map.end())
     return;
-  m_translate[ipc_id].password_field = password;
+  TranslateState& tr = m_translate[ipc_id];
+  tr.password_field = password;
+  if (password && !tr.buffer.empty())
+    _TranslateReset(ipc_id);
 }
 
 bool RimeWithWeaselHandler::_TranslateOwnMenu(WeaselSessionId ipc_id) {
@@ -1864,7 +1900,19 @@ void RimeWithWeaselHandler::_TranslateAppend(WeaselSessionId ipc_id,
                                              const std::wstring& text) {
   if (text.empty())
     return;
-  m_translate[ipc_id].buffer += text;
+  std::wstring& buf = m_translate[ipc_id].buffer;
+  if (buf.size() >= kMaxTranslateBuffer)
+    return;
+  size_t room = kMaxTranslateBuffer - buf.size();
+  if (text.size() <= room) {
+    buf += text;
+  } else {
+    if (room > 0 && IS_HIGH_SURROGATE(text[room - 1]))
+      --room;
+    if (room == 0)
+      return;
+    buf.append(text, 0, room);
+  }
   _TranslateSubmit(ipc_id, false);
 }
 
@@ -2002,11 +2050,14 @@ void RimeWithWeaselHandler::_TranslateMenu(WeaselSessionId ipc_id,
   const bool got = m_translator->GetResult(ipc_id, tr.seq, r);
   const bool ok = got && r.error.empty();
   const std::wstring waiting = got ? L"（失败）" : L"…";
-  const std::wstring items[3] = {ok ? r.formal : waiting,
-                                 ok ? r.casual : waiting, tr.buffer};
-  const std::wstring notes[3] = {ok ? r.back_formal : std::wstring(),
-                                 ok ? r.back_casual : std::wstring(),
-                                 std::wstring()};
+  const std::wstring items[3] = {
+      ok ? ClipWide(r.formal, kMaxMenuTextLength) : waiting,
+      ok ? ClipWide(r.casual, kMaxMenuTextLength) : waiting,
+      ClipWide(tr.buffer, kMaxMenuTextLength)};
+  const std::wstring notes[3] = {
+      ok ? ClipWide(r.back_formal, kMaxMenuTextLength) : std::wstring(),
+      ok ? ClipWide(r.back_casual, kMaxMenuTextLength) : std::wstring(),
+      std::wstring()};
   const std::wstring labels[3] = {L"正式", L"口语", L"原文"};
   cinfo.clear();
   for (int i = 0; i < 3; ++i) {

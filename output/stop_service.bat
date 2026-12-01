@@ -1,2 +1,2 @@
-cd "%~dp0"
-weaselserver.exe /q
+cd /d "%~dp0"
+TranslateIMEServer.exe /q

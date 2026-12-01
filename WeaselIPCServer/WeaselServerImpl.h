@@ -98,13 +98,18 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
 
  private:
   void _Finailize();
+  bool _OwnsSession(DWORD client_pid, DWORD session_id) const;
   template <typename _Resp>
-  void HandlePipeMessage(PipeMessage pipe_msg, _Resp resp);
+  void HandlePipeMessage(DWORD client_pid,
+                         bool is_app_container,
+                         PipeMessage pipe_msg,
+                         _Resp resp);
 
   std::unique_ptr<PipeServer> channel;
   std::unique_ptr<boost::thread> pipeThread;
   RequestHandler* m_pRequestHandler;  // reference
   std::map<UINT, CommandHandler> m_MenuHandlers;
+  std::map<DWORD, DWORD> m_session_owners;  // ipc_id -> client PID
   std::function<void()> m_trayRefreshCallback;
   HMODULE m_hUser32Module;
   SecurityAttribute sa;

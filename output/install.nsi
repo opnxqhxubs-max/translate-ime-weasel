@@ -30,7 +30,7 @@ OutFile "archives\translate-ime-${PRODUCT_VERSION}-installer.exe"
 VIProductVersion "${WEASEL_VERSION}.${WEASEL_BUILD}"
 VIAddVersionKey /LANG=2052 "ProductName" "翻译输入法"
 VIAddVersionKey /LANG=2052 "Comments" "Powered by RIME | 中州韻輸入法引擎"
-VIAddVersionKey /LANG=2052 "CompanyName" "式恕堂"
+VIAddVersionKey /LANG=2052 "CompanyName" "translate-ime"
 VIAddVersionKey /LANG=2052 "LegalCopyright" "Copyleft RIME Developers, translate-ime contributors"
 VIAddVersionKey /LANG=2052 "FileDescription" "翻译输入法"
 VIAddVersionKey /LANG=2052 "FileVersion" "${WEASEL_VERSION}"
@@ -161,6 +161,9 @@ uninst:
   CopyFiles $R1\data\*.* $TEMP\translateime-backup
 
 call_uninstaller:
+  IfFileExists "$R1\TranslateIMEServer.exe" 0 +2
+  ExecWait '"$R1\TranslateIMEServer.exe" /quit'
+  IfFileExists "$R1\WeaselServer.exe" 0 +2
   ExecWait '"$R1\WeaselServer.exe" /quit'
   ; Keep TSF profiles during upgrades so Windows does not add a default IME.
   ; Remove registry keys
@@ -211,6 +214,8 @@ Section "TranslateIME"
 
   ; Do not launch the old server again after removing its dependencies.
   ${If} $0 != "Upgrade"
+    IfFileExists "$INSTDIR\TranslateIMEServer.exe" 0 +2
+    ExecWait '"$INSTDIR\TranslateIMEServer.exe" /quit'
     IfFileExists "$INSTDIR\WeaselServer.exe" 0 +2
     ExecWait '"$INSTDIR\WeaselServer.exe" /quit'
   ${EndIf}
@@ -250,32 +255,27 @@ program_files:
   ${If} ${AtLeastWin11} ; Windows 11 and above
     ${If} ${IsNativeARM64}
       File "WeaselDeployer.exe"
-      File "WeaselServer.exe"
+      File "TranslateIMEServer.exe"
       File "rime.dll"
-      File "WinSparkle.dll"
     ${ElseIf} ${IsNativeAMD64}
       File "WeaselDeployer.exe"
-      File "WeaselServer.exe"
+      File "TranslateIMEServer.exe"
       File "rime.dll"
-      File "WinSparkle.dll"
     ${Else}
       File "Win32\WeaselDeployer.exe"
-      File "Win32\WeaselServer.exe"
+      File "Win32\TranslateIMEServer.exe"
       File "Win32\rime.dll"
-      File "Win32\WinSparkle.dll"
     ${Endif}
   ; install x64 build for NativeAMD64_BELLOW_WINDOWS11
   ${Else} ; Windows 10 or bellow
     ${If} ${IsNativeAMD64}
       File "WeaselDeployer.exe"
-      File "WeaselServer.exe"
+      File "TranslateIMEServer.exe"
       File "rime.dll"
-      File "WinSparkle.dll"
     ${Else}
       File "Win32\WeaselDeployer.exe"
-      File "Win32\WeaselServer.exe"
+      File "Win32\TranslateIMEServer.exe"
       File "Win32\rime.dll"
-      File "Win32\WinSparkle.dll"
     ${Endif}
   ${Endif}
 
@@ -308,12 +308,12 @@ program_files:
 
   ; Write the uninstall keys for Windows
   WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayName" "$(DISPLAYNAME)"
-  WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayIcon" '"$INSTDIR\WeaselServer.exe"'
+  WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayIcon" '"$INSTDIR\TranslateIMEServer.exe"'
   WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayVersion" "${WEASEL_VERSION}.${WEASEL_BUILD}"
   WriteRegStr HKLM "${REG_UNINST_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegStr HKLM "${REG_UNINST_KEY}" "Publisher" "translate-ime"
-  WriteRegStr HKLM "${REG_UNINST_KEY}" "URLInfoAbout" "https://rime.im/"
-  WriteRegStr HKLM "${REG_UNINST_KEY}" "HelpLink" "https://rime.im/docs/"
+  WriteRegStr HKLM "${REG_UNINST_KEY}" "URLInfoAbout" "https://github.com/opnxqhxubs-max/translate-ime"
+  WriteRegStr HKLM "${REG_UNINST_KEY}" "HelpLink" "https://github.com/opnxqhxubs-max/translate-ime"
   WriteRegDWORD HKLM "${REG_UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKLM "${REG_UNINST_KEY}" "NoRepair" 1
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -334,19 +334,11 @@ program_files:
     SetRegView 64
   ${Endif}
   ; Write autorun key
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "TranslateIMEServer" "$INSTDIR\WeaselServer.exe"
-  ; Start WeaselServer
-  Exec "$INSTDIR\WeaselServer.exe"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "TranslateIMEServer" "$INSTDIR\TranslateIMEServer.exe"
+  ; Start TranslateIMEServer
+  Exec "$INSTDIR\TranslateIMEServer.exe"
 
-  ; option CheckForUpdates
-  IfSilent DisableAutoCheckUpdate
-  MessageBox MB_YESNO|MB_ICONINFORMATION "$(AUTOCHKUPDATE)" IDYES EnableAutoCheckUpdate
-  DisableAutoCheckUpdate:
-  WriteRegStr HKCU "Software\TranslateIME\Updates" "CheckForUpdates" "0"
-  GoTo end
-  EnableAutoCheckUpdate:
-  WriteRegStr HKCU "Software\TranslateIME\Updates" "CheckForUpdates" "1"
-  end:
+  ; translate-ime: WinSparkle auto-update is disabled; no update prompt.
 
   ; Prompt reboot
   StrCmp $0 "Upgrade" 0 +2
@@ -363,10 +355,9 @@ Section "Start Menu Shortcuts"
   CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORDICT).lnk" "$INSTDIR\WeaselDeployer.exe" "/dict" "$SYSDIR\shell32.dll" 6
   CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORSYNC).lnk" "$INSTDIR\WeaselDeployer.exe" "/sync" "$SYSDIR\shell32.dll" 26
   CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORDEPLOY).lnk" "$INSTDIR\WeaselDeployer.exe" "/deploy" "$SYSDIR\shell32.dll" 144
-  CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORSERVER).lnk" "$INSTDIR\WeaselServer.exe" "" "$INSTDIR\WeaselServer.exe" 0
-  CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORUSERFOLDER).lnk" "$INSTDIR\WeaselServer.exe" "/userdir" "$SYSDIR\shell32.dll" 126
-  CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORAPPFOLDER).lnk" "$INSTDIR\WeaselServer.exe" "/weaseldir" "$SYSDIR\shell32.dll" 19
-  CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORUPDATER).lnk" "$INSTDIR\WeaselServer.exe" "/update" "$SYSDIR\shell32.dll" 13
+  CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORSERVER).lnk" "$INSTDIR\TranslateIMEServer.exe" "" "$INSTDIR\TranslateIMEServer.exe" 0
+  CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORUSERFOLDER).lnk" "$INSTDIR\TranslateIMEServer.exe" "/userdir" "$SYSDIR\shell32.dll" 126
+  CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORAPPFOLDER).lnk" "$INSTDIR\TranslateIMEServer.exe" "/weaseldir" "$SYSDIR\shell32.dll" 19
   CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORSETUP).lnk" "$INSTDIR\WeaselSetup.exe" "" "$SYSDIR\shell32.dll" 162
   CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORUNINSTALL).lnk" "$INSTDIR\uninstall.exe" "" "$INSTDIR\uninstall.exe" 0
 
@@ -378,7 +369,7 @@ SectionEnd
 
 Section "Uninstall"
 
-  ExecWait '"$INSTDIR\WeaselServer.exe" /quit'
+  ExecWait '"$INSTDIR\TranslateIMEServer.exe" /quit'
 
   ExecWait '"$INSTDIR\WeaselSetup.exe" /u'
 

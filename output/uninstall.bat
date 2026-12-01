@@ -39,7 +39,7 @@ WeaselSetup.exe /u
 goto next
 
 :next
-reg delete "HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run" /v WeaselServer /f
+reg delete "HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run" /v TranslateIMEServer /f
 
 :done
 if /i "%1" == "/unregister" pause

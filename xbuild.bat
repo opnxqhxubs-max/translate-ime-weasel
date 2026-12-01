@@ -121,10 +121,10 @@ if %build_commands% == 0 (
   set build_weasel=1
 ))))))
 rem 
-rem quit WeaselServer.exe before building
+rem quit TranslateIMEServer.exe before building
 cd /d %WEASEL_ROOT%
-if exist output\weaselserver.exe (
-  output\weaselserver.exe /q
+if exist output\TranslateIMEServer.exe (
+  output\TranslateIMEServer.exe /q
 )
 
 rem build booost

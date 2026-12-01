@@ -3,7 +3,8 @@
 //
 // The pipe threads never wait for the network: they only Submit() the latest
 // text of a session and poll GetResult(). One worker thread debounces the
-// requests and talks to the agent on 127.0.0.1 with WinHTTP (no proxy).
+// requests and talks to the agent on 127.0.0.1 with WinHTTP (no proxy, async
+// handles owned solely by the worker thread, authenticated via auth.token).
 // Lock order: g_api_mutex (held by the pipe thread) -> Worker::mutex_. The
 // worker itself never touches g_api_mutex.
 
@@ -42,7 +43,10 @@ class Worker {
  public:
   Worker();
   ~Worker();
-  void Configure(int port, int timeout_ms, int debounce_ms);
+  void Configure(int port,
+                 int timeout_ms,
+                 int debounce_ms,
+                 const std::wstring& token_file = std::wstring());
   // Replaces whatever is waiting for this session (only the newest text
   // matters). cycle_lang requests are kept until they have been sent.
   void Submit(unsigned long session, Request req);
@@ -69,6 +73,15 @@ class Worker {
             unsigned long& status,
             std::string& response,
             std::wstring& error);
+  bool PostOnce(const wchar_t* path,
+                const std::string& body,
+                const std::wstring& token,
+                int port,
+                int timeout,
+                unsigned long& status,
+                std::string& response,
+                std::wstring& error);
+  std::wstring LoadAuthToken(bool force_reload);
 
   std::mutex mutex_;
   std::condition_variable cv_;
@@ -79,8 +92,13 @@ class Worker {
   int port_ = 18765;
   int timeout_ms_ = 10000;
   int debounce_ms_ = 250;
-  void* session_ = nullptr;   // HINTERNET from WinHttpOpen
-  void* inflight_ = nullptr;  // request handle on the wire, guarded by mutex_
+  std::wstring token_file_;
+  // Worker-thread-only auth token cache.
+  std::wstring cached_token_;
+  uint64_t cached_token_mtime_ = 0;
+  std::wstring cached_token_path_;
+  void* session_ = nullptr;  // HINTERNET from WinHttpOpen (WINHTTP_FLAG_ASYNC)
+  void* stop_event_ = nullptr;  // manual-reset HANDLE signaled in ~Worker()
   std::thread thread_;
 };
 

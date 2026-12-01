@@ -3,6 +3,7 @@
 #include "Globals.h"
 #include <WeaselIPC.h>
 #include <WeaselIPCData.h>
+#include <cstdint>
 
 class CCandidateList;
 class CLangBarItemButton;
@@ -152,8 +153,10 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   BOOL _InitDisplayAttributeGuidAtom();
 
   /* translate-ime (M4): async refresh while a translation is pending */
-  HRESULT _ApplyResponse(TfEditCookie ec);
-  HRESULT _RefreshFromServer(TfEditCookie ec);
+  HRESULT _ApplyResponse(TfEditCookie ec, com_ptr<ITfContext> pContext);
+  HRESULT _RefreshFromServer(TfEditCookie ec,
+                             com_ptr<ITfContext> pContext,
+                             uint64_t gen);
   void _SetRefreshTimer(bool on);
   void _OnRefreshTimer();
   static void CALLBACK _RefreshTimerProc(HWND hwnd,
@@ -257,6 +260,8 @@ class WeaselTSF : public ITfTextInputProcessorEx,
 
   /* translate-ime (M4) */
   UINT_PTR _refreshTimer = 0;
+  uint64_t _refreshGen =
+      0;  // bumped on stop/focus-change to drop queued sessions
   int _refreshTicks = 0;
   bool _refreshQueued = false;   // a refresh edit session is waiting to run
   bool _responseUnread = false;  // a key's reply waits for its edit session

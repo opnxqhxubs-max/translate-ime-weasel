@@ -86,12 +86,68 @@ std::wstring DescribeError(DWORD code, int port) {
   }
 }
 
+std::wstring DefaultTokenPath() {
+  wchar_t buf[MAX_PATH] = {0};
+  DWORD n = ExpandEnvironmentStringsW(L"%APPDATA%\\TranslatorAgent\\auth.token",
+                                      buf, _countof(buf));
+  if (n == 0 || n >= _countof(buf))
+    return std::wstring();
+  return std::wstring(buf);
+}
+
+struct AsyncState {
+  HANDLE done = nullptr;
+  HANDLE closed = nullptr;
+  DWORD bytes = 0;
+  DWORD error = 0;
+  bool failed = false;
+};
+
+void CALLBACK OnWinHttpStatus(HINTERNET /*hInternet*/,
+                              DWORD_PTR dwContext,
+                              DWORD dwInternetStatus,
+                              LPVOID lpvStatusInformation,
+                              DWORD dwStatusInformationLength) {
+  auto* st = reinterpret_cast<AsyncState*>(dwContext);
+  if (!st)
+    return;
+  switch (dwInternetStatus) {
+    case WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE:
+    case WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE:
+      SetEvent(st->done);
+      break;
+    case WINHTTP_CALLBACK_STATUS_DATA_AVAILABLE:
+      st->bytes = lpvStatusInformation
+                      ? *reinterpret_cast<DWORD*>(lpvStatusInformation)
+                      : 0;
+      SetEvent(st->done);
+      break;
+    case WINHTTP_CALLBACK_STATUS_READ_COMPLETE:
+      st->bytes = dwStatusInformationLength;
+      SetEvent(st->done);
+      break;
+    case WINHTTP_CALLBACK_STATUS_REQUEST_ERROR:
+      st->error =
+          lpvStatusInformation
+              ? reinterpret_cast<WINHTTP_ASYNC_RESULT*>(lpvStatusInformation)
+                    ->dwError
+              : ERROR_WINHTTP_INTERNAL_ERROR;
+      st->failed = true;
+      SetEvent(st->done);
+      break;
+    case WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING:
+      SetEvent(st->closed);
+      break;
+  }
+}
+
 }  // namespace
 
 Worker::Worker() {
-  session_ =
-      WinHttpOpen(L"translate-ime/WeaselServer", WINHTTP_ACCESS_TYPE_NO_PROXY,
-                  WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  stop_event_ = CreateEventW(NULL, TRUE, FALSE, NULL);
+  session_ = WinHttpOpen(L"translate-ime/TranslateIMEServer",
+                         WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME,
+                         WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
   thread_ = std::thread([this] { Run(); });
 }
 
@@ -99,21 +155,22 @@ Worker::~Worker() {
   {
     std::lock_guard<std::mutex> lock(mutex_);
     stop_ = true;
-    // abort a request on the wire so that shutting down never waits for the
-    // agent; the worker sees inflight_ == nullptr and won't close it again.
-    if (inflight_) {
-      WinHttpCloseHandle(inflight_);
-      inflight_ = nullptr;
-    }
   }
+  if (stop_event_)
+    SetEvent(stop_event_);
   cv_.notify_all();
   if (thread_.joinable())
     thread_.join();
   if (session_)
     WinHttpCloseHandle(session_);
+  if (stop_event_)
+    CloseHandle(stop_event_);
 }
 
-void Worker::Configure(int port, int timeout_ms, int debounce_ms) {
+void Worker::Configure(int port,
+                       int timeout_ms,
+                       int debounce_ms,
+                       const std::wstring& token_file) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (port > 0 && port < 65536)
     port_ = port;
@@ -121,6 +178,7 @@ void Worker::Configure(int port, int timeout_ms, int debounce_ms) {
     timeout_ms_ = timeout_ms;
   if (debounce_ms >= 0)
     debounce_ms_ = debounce_ms;
+  token_file_ = token_file;
 }
 
 void Worker::Submit(unsigned long session, Request req) {
@@ -242,6 +300,10 @@ Result Worker::Translate(const Request& req) {
       result.error = error;
       return result;
     }
+    if (status == 401) {
+      result.error = L"翻译服务认证失败（请重启 TranslatorAgent）";
+      return result;
+    }
     if (status != 200 || !ParseJson(response, tree)) {
       result.error = L"切换语言失败（HTTP " + std::to_wstring(status) + L"）";
       return result;
@@ -270,6 +332,10 @@ Result Worker::Translate(const Request& req) {
     result.error = error;
     return result;
   }
+  if (status == 401) {
+    result.error = L"翻译服务认证失败（请重启 TranslatorAgent）";
+    return result;
+  }
   if (!ParseJson(response, tree)) {
     result.error =
         L"翻译服务返回的不是 JSON（HTTP " + std::to_wstring(status) + L"）";
@@ -295,23 +361,107 @@ Result Worker::Translate(const Request& req) {
   return result;
 }
 
+std::wstring Worker::LoadAuthToken(bool force_reload) {
+  std::wstring path;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    path = token_file_;
+  }
+  if (path.empty())
+    path = DefaultTokenPath();
+  if (path.empty())
+    return std::wstring();
+
+  WIN32_FILE_ATTRIBUTE_DATA fad = {};
+  if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad)) {
+    cached_token_.clear();
+    cached_token_mtime_ = 0;
+    return std::wstring();
+  }
+  const uint64_t mtime =
+      (static_cast<uint64_t>(fad.ftLastWriteTime.dwHighDateTime) << 32) |
+      fad.ftLastWriteTime.dwLowDateTime;
+  if (!force_reload && !cached_token_.empty() && cached_token_path_ == path &&
+      cached_token_mtime_ == mtime) {
+    return cached_token_;
+  }
+
+  HANDLE f = CreateFileW(path.c_str(), GENERIC_READ,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                         NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+  if (f == INVALID_HANDLE_VALUE)
+    return std::wstring();
+  char buf[256] = {0};
+  DWORD read = 0;
+  const BOOL ok = ReadFile(f, buf, sizeof(buf) - 1, &read, NULL);
+  CloseHandle(f);
+  if (!ok || read == 0)
+    return std::wstring();
+
+  std::wstring token;
+  size_t start = 0;
+  if (read >= 3 && (unsigned char)buf[0] == 0xEF &&
+      (unsigned char)buf[1] == 0xBB && (unsigned char)buf[2] == 0xBF) {
+    start = 3;
+  }
+  for (size_t i = start; i < read; ++i) {
+    unsigned char c = static_cast<unsigned char>(buf[i]);
+    // Keep only printable non-whitespace ASCII so a corrupted file cannot
+    // inject HTTP header separators.
+    if (c >= 0x21 && c <= 0x7E)
+      token.push_back(static_cast<wchar_t>(c));
+  }
+  cached_token_ = token;
+  cached_token_mtime_ = mtime;
+  cached_token_path_ = path;
+  return cached_token_;
+}
+
 bool Worker::Post(const wchar_t* path,
                   const std::string& body,
                   unsigned long& status,
                   std::string& response,
                   std::wstring& error) {
-  status = 0;
-  response.clear();
   int port, timeout;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     port = port_;
     timeout = timeout_ms_;
   }
-  if (!session_) {
+  const std::wstring token = LoadAuthToken(false);
+  if (!PostOnce(path, body, token, port, timeout, status, response, error))
+    return false;
+  if (status == 401) {
+    // TranslatorAgent may have restarted and rotated auth.token: reload once.
+    const std::wstring fresh = LoadAuthToken(true);
+    if (!fresh.empty() && fresh != token) {
+      return PostOnce(path, body, fresh, port, timeout, status, response,
+                      error);
+    }
+  }
+  return true;
+}
+
+bool Worker::PostOnce(const wchar_t* path,
+                      const std::string& body,
+                      const std::wstring& token,
+                      int port,
+                      int timeout,
+                      unsigned long& status,
+                      std::string& response,
+                      std::wstring& error) {
+  status = 0;
+  response.clear();
+  error.clear();
+  if (!session_ || !stop_event_) {
     error = DescribeError(GetLastError(), port);
     return false;
   }
+  if (WaitForSingleObject(stop_event_, 0) == WAIT_OBJECT_0) {
+    error = DescribeError(ERROR_WINHTTP_OPERATION_CANCELLED, port);
+    return false;
+  }
+
   HINTERNET connect =
       WinHttpConnect(session_, L"127.0.0.1", (INTERNET_PORT)port, 0);
   if (!connect) {
@@ -327,22 +477,75 @@ bool Worker::Post(const wchar_t* path,
     return false;
   }
   WinHttpSetTimeouts(request, timeout, timeout, timeout, timeout);
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (stop_) {
-      WinHttpCloseHandle(request);
-      WinHttpCloseHandle(connect);
-      error = DescribeError(ERROR_WINHTTP_OPERATION_CANCELLED, port);
-      return false;
-    }
-    inflight_ = request;
+
+  AsyncState state;
+  state.done = CreateEventW(NULL, FALSE, FALSE, NULL);
+  state.closed = CreateEventW(NULL, TRUE, FALSE, NULL);
+  if (!state.done || !state.closed) {
+    error = DescribeError(GetLastError(), port);
+    if (state.done)
+      CloseHandle(state.done);
+    if (state.closed)
+      CloseHandle(state.closed);
+    WinHttpCloseHandle(request);
+    WinHttpCloseHandle(connect);
+    return false;
   }
 
-  bool ok = WinHttpSendRequest(
-                request, L"Content-Type: application/json; charset=utf-8\r\n",
-                (DWORD)-1L, (LPVOID)body.data(), (DWORD)body.size(),
-                (DWORD)body.size(), 0) &&
-            WinHttpReceiveResponse(request, NULL);
+  DWORD_PTR ctx = reinterpret_cast<DWORD_PTR>(&state);
+  bool cb_installed = false;
+  if (WinHttpSetOption(request, WINHTTP_OPTION_CONTEXT_VALUE, &ctx,
+                       sizeof(ctx)) &&
+      WinHttpSetStatusCallback(
+          request, OnWinHttpStatus,
+          WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS | WINHTTP_CALLBACK_FLAG_HANDLES,
+          0) != WINHTTP_INVALID_STATUS_CALLBACK) {
+    cb_installed = true;
+  }
+
+  DWORD err_code = 0;
+  auto wait_done = [&]() -> bool {
+    HANDLE handles[2] = {state.done, stop_event_};
+    const DWORD w =
+        WaitForMultipleObjects(2, handles, FALSE, static_cast<DWORD>(timeout));
+    if (w == WAIT_OBJECT_0) {
+      if (state.failed) {
+        err_code = state.error;
+        return false;
+      }
+      return true;
+    }
+    err_code = (w == WAIT_OBJECT_0 + 1) ? ERROR_WINHTTP_OPERATION_CANCELLED
+                                        : ERROR_WINHTTP_TIMEOUT;
+    return false;
+  };
+
+  std::wstring headers = L"Content-Type: application/json; charset=utf-8\r\n";
+  if (!token.empty())
+    headers += L"X-Translator-Token: " + token + L"\r\n";
+
+  bool ok = cb_installed;
+  if (!ok) {
+    err_code = GetLastError();
+  } else {
+    if (!WinHttpSendRequest(
+            request, headers.c_str(), static_cast<DWORD>(headers.size()),
+            (LPVOID)body.data(), static_cast<DWORD>(body.size()),
+            static_cast<DWORD>(body.size()), ctx)) {
+      err_code = GetLastError();
+      ok = false;
+    } else if (!wait_done()) {
+      ok = false;
+    }
+  }
+  if (ok) {
+    if (!WinHttpReceiveResponse(request, NULL)) {
+      err_code = GetLastError();
+      ok = false;
+    } else if (!wait_done()) {
+      ok = false;
+    }
+  }
   if (ok) {
     DWORD code = 0, size = sizeof(code);
     WinHttpQueryHeaders(
@@ -350,35 +553,46 @@ bool Worker::Post(const wchar_t* path,
         WINHTTP_HEADER_NAME_BY_INDEX, &code, &size, WINHTTP_NO_HEADER_INDEX);
     status = code;
     for (;;) {
-      DWORD available = 0;
-      if (!WinHttpQueryDataAvailable(request, &available)) {
+      state.bytes = 0;
+      if (!WinHttpQueryDataAvailable(request, NULL)) {
+        err_code = GetLastError();
         ok = false;
         break;
       }
-      if (!available)
-        break;
-      std::string chunk(available, '\0');
-      DWORD read = 0;
-      if (!WinHttpReadData(request, &chunk[0], available, &read)) {
+      if (!wait_done()) {
         ok = false;
         break;
       }
-      response.append(chunk.data(), read);
+      if (!state.bytes)
+        break;
+      const DWORD to_read = (std::min)<DWORD>(state.bytes, 64 * 1024);
+      std::string chunk(to_read, '\0');
+      state.bytes = 0;
+      if (!WinHttpReadData(request, &chunk[0], to_read, NULL)) {
+        err_code = GetLastError();
+        ok = false;
+        break;
+      }
+      if (!wait_done()) {
+        ok = false;
+        break;
+      }
+      response.append(chunk.data(), state.bytes);
       if (response.size() > (1 << 20))  // 1 MB is plenty for a sentence
         break;
     }
   }
   if (!ok)
-    error = DescribeError(GetLastError(), port);
+    error = DescribeError(err_code, port);
 
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (inflight_ == request) {
-      inflight_ = nullptr;
-      WinHttpCloseHandle(request);
-    }  // else: closed by ~Worker
-  }
+  // Close the request solely on the worker thread and wait for HANDLE_CLOSING
+  // so no asynchronous WinHTTP callback can touch AsyncState after return.
+  WinHttpCloseHandle(request);
+  if (cb_installed)
+    WaitForSingleObject(state.closed, 5000);
   WinHttpCloseHandle(connect);
+  CloseHandle(state.done);
+  CloseHandle(state.closed);
   return ok;
 }
 

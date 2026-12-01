@@ -10,10 +10,13 @@
 STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
   // the reply of the request sent right before _UpdateComposition
   _responseUnread = false;
-  return _ApplyResponse(ec);
+  return _ApplyResponse(ec, _pEditSessionContext);
 }
 
-HRESULT WeaselTSF::_ApplyResponse(TfEditCookie ec) {
+HRESULT WeaselTSF::_ApplyResponse(TfEditCookie ec,
+                                  com_ptr<ITfContext> pContext) {
+  if (pContext == nullptr)
+    return S_OK;
   // get commit string from server
   std::wstring commit;
   weasel::Config config;
@@ -40,27 +43,27 @@ HRESULT WeaselTSF::_ApplyResponse(TfEditCookie ec) {
       // synchronously, so the following state check starts a new TSF
       // composition instead of observing the old one.
       if (!_IsComposing()) {
-        _StartComposition(_pEditSessionContext,
+        _StartComposition(pContext,
                           _fCUASWorkaroundEnabled && !config.inline_preedit);
       }
-      _InsertText(_pEditSessionContext, commit);
+      _InsertText(pContext, commit);
       // Keep the candidate UI alive while the replacement composition is
       // being created; otherwise the key-down path destroys the old window
       // and the new one cannot be positioned until key-up.
-      _EndComposition(_pEditSessionContext, false, !_status.composing);
+      _EndComposition(pContext, false, !_status.composing);
       compositionEnded = true;
       _committed = TRUE;
     } else {
       _committed = FALSE;
     }
     if (_status.composing && (compositionEnded || !_IsComposing())) {
-      _StartComposition(_pEditSessionContext,
+      _StartComposition(pContext,
                         _fCUASWorkaroundEnabled && !config.inline_preedit);
     } else if (!_status.composing && _IsComposing()) {
-      _EndComposition(_pEditSessionContext, true);
+      _EndComposition(pContext, true);
     }
     if (_IsComposing() && config.inline_preedit) {
-      _ShowInlinePreedit(_pEditSessionContext, context);
+      _ShowInlinePreedit(pContext, context);
     }
   }
 
@@ -68,7 +71,7 @@ HRESULT WeaselTSF::_ApplyResponse(TfEditCookie ec) {
   // After a commit, the replacement composition's extent session flushes the
   // pending UI from _SetCompositionPosition().
   if (ok && _IsComposing() && !compositionEnded)
-    _UpdateCompositionWindow(_pEditSessionContext);
+    _UpdateCompositionWindow(pContext);
 
   // Wait for the current composition's real text extent before painting new
   // candidates. This avoids one frame at the previous caret position.
@@ -101,11 +104,15 @@ std::map<UINT_PTR, WeaselTSF*> g_refreshOwners;
 class CRefreshEditSession : public CEditSession {
  public:
   CRefreshEditSession(com_ptr<WeaselTSF> pTextService,
-                      com_ptr<ITfContext> pContext)
-      : CEditSession(pTextService, pContext) {}
+                      com_ptr<ITfContext> pContext,
+                      uint64_t gen)
+      : CEditSession(pTextService, pContext), _gen(gen) {}
   STDMETHODIMP DoEditSession(TfEditCookie ec) {
-    return _pTextService->_RefreshFromServer(ec);
+    return _pTextService->_RefreshFromServer(ec, _pContext, _gen);
   }
+
+ private:
+  uint64_t _gen;
 };
 
 class CInputScopeEditSession : public CEditSession {
@@ -138,15 +145,20 @@ void WeaselTSF::_SetRefreshTimer(bool on) {
       std::lock_guard<std::mutex> lock(g_refreshMutex);
       g_refreshOwners[_refreshTimer] = this;
     }
-  } else if (_refreshTimer) {
-    KillTimer(NULL, _refreshTimer);
-    {
-      std::lock_guard<std::mutex> lock(g_refreshMutex);
-      g_refreshOwners.erase(_refreshTimer);
-    }
-    _refreshTimer = 0;
+  } else {
+    // Always bump generation so any already-queued async refresh edit session
+    // is dropped even if the timer itself was already stopped.
+    ++_refreshGen;
     _refreshQueued = false;
-    Release();  // may delete this: nothing after it
+    if (_refreshTimer) {
+      KillTimer(NULL, _refreshTimer);
+      {
+        std::lock_guard<std::mutex> lock(g_refreshMutex);
+        g_refreshOwners.erase(_refreshTimer);
+      }
+      _refreshTimer = 0;
+      Release();  // may delete this: nothing after it
+    }
   }
 }
 
@@ -177,22 +189,25 @@ void WeaselTSF::_OnRefreshTimer() {
   if (_responseUnread || _refreshQueued)
     return;
   com_ptr<CRefreshEditSession> pEditSession;
-  pEditSession.Attach(new CRefreshEditSession(this, _pEditSessionContext));
+  pEditSession.Attach(
+      new CRefreshEditSession(this, _pEditSessionContext, _refreshGen));
   HRESULT hrSession = E_FAIL;
   HRESULT hr = _pEditSessionContext->RequestEditSession(
       _tfClientId, pEditSession, TF_ES_ASYNC | TF_ES_READWRITE, &hrSession);
   _refreshQueued = SUCCEEDED(hr) && hrSession == TF_S_ASYNC;
 }
 
-HRESULT WeaselTSF::_RefreshFromServer(TfEditCookie ec) {
-  _refreshQueued = false;
-  if (_responseUnread)  // a key came in meanwhile; its session applies it
+HRESULT WeaselTSF::_RefreshFromServer(TfEditCookie ec,
+                                      com_ptr<ITfContext> pContext,
+                                      uint64_t gen) {
+  if (gen != _refreshGen || _responseUnread)
     return S_OK;
+  _refreshQueued = false;
   if (!m_client.Refresh()) {  // no session, or an old server
     _SetRefreshTimer(false);
     return S_OK;
   }
-  return _ApplyResponse(ec);
+  return _ApplyResponse(ec, pContext);
 }
 
 void WeaselTSF::_CheckInputScope() {

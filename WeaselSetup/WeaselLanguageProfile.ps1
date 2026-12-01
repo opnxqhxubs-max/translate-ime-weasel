@@ -78,7 +78,7 @@ $legacyLayouts = @(Get-ChildItem `
   Where-Object {
     $imeFile = $_.GetValue('Ime File')
     $_.PSChildName -match '^[0-9a-f]{8}$' -and
-    $imeFile -is [string] -and $imeFile -ieq 'weasel.ime'
+    $imeFile -is [string] -and $imeFile -ieq 'translateime.ime'
   })
 $legacyIds = @($legacyLayouts | ForEach-Object { $_.PSChildName })
 $substitutesPath = 'Registry::HKEY_CURRENT_USER\Keyboard Layout\Substitutes'

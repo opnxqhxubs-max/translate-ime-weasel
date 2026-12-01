@@ -1,4 +1,4 @@
-param (
+﻿param (
   [switch]$h, [string]$help, [string]$proxy, [string]$tag, [string]$os, [string]$build_variant, [boolean]$extract, [string]$use
 )
 if ($h -or $help -eq "--help") {
@@ -319,7 +319,7 @@ if ($null -ne $response.assets -and $response.assets.Count -gt 0) {
         }
       }
       function KillWeaselServer {
-        $processName = "WeaselServer"
+        $processName = "TranslateIMEServer"
         $process = Get-Process $processName -ErrorAction SilentlyContinue
         while ($process) {
           if ($process) {
@@ -353,15 +353,15 @@ if ($null -ne $response.assets -and $response.assets.Count -gt 0) {
         }
       } elseif ($use -eq "weasel") {
         if ([Environment]::Is64BitOperatingSystem) {
-          $registryPath = "HKLM:\SOFTWARE\WOW6432Node\Rime\Weasel"
+          $registryPath = "HKLM:\SOFTWARE\WOW6432Node\TranslateIME"
         } else {
-          $registryPath = "HKLM:\SOFTWARE\Rime\Weasel"
+          $registryPath = "HKLM:\SOFTWARE\TranslateIME"
         }
         try {
           $weaselRoot = (Get-ItemProperty -Path $registryPath -ErrorAction Stop).'WeaselRoot'
-          $servercmd = Join-Path -Path $weaselRoot -ChildPath "WeaselServer.exe"
+          $servercmd = Join-Path -Path $weaselRoot -ChildPath "TranslateIMEServer.exe"
           KillWeaselServer
-          $processName = "WeaselServer"
+          $processName = "TranslateIMEServer"
           $dllbit64 = Is64Bit
           MyCopyItem -src $(if ($dllbit64) { $dir64 } else { $dir86 }) -subpath "dist\lib\rime.dll" -dest $weaselRoot
           MyCopyItem -src $(if ($dllbit64) { $dir64 } else { $dir86 }) -subpath "dist\lib\rime.pdb" -dest $weaselRoot

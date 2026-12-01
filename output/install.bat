@@ -47,10 +47,10 @@ WeaselSetup.exe %install_option%
 goto next
 
 :next
-reg add "HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run" /v WeaselServer /t REG_SZ /d "%CD%\WeaselServer.exe" /f
+reg add "HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run" /v TranslateIMEServer /t REG_SZ /d "%CD%\TranslateIMEServer.exe" /f
 
 :done
-start WeaselServer.exe
+start "" TranslateIMEServer.exe
 
 if /i "%2" == "/register" pause
 echo installed.

@@ -172,7 +172,7 @@ Assert-Test ($testState.Languages.Count -eq 1) 'A missing Chinese language was c
 Assert-Test ($testState.Writes -eq 2) 'An English-only language list was written.'
 
 $layout = [pscustomobject]@{ PSChildName = 'E0FE0804'; PSPath = 'Registry::TestWeaselLayout' }
-$layout | Add-Member ScriptMethod GetValue { return 'weasel.ime' }
+$layout | Add-Member ScriptMethod GetValue { return 'translateime.ime' }
 $testState = @{
   Languages = @((New-TestLanguage 'zh-CN' @('0804:E0FE0804')))
   Layouts = @($layout)

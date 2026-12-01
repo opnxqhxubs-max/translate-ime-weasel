@@ -77,15 +77,15 @@ STDMETHODIMP WeaselTSF::QueryInterface(REFIID riid, void** ppvObject) {
 }
 
 STDMETHODIMP_(ULONG) WeaselTSF::AddRef() {
-  return ++_cRef;
+  return InterlockedIncrement(&_cRef);
 }
 
 STDMETHODIMP_(ULONG) WeaselTSF::Release() {
-  LONG cr = --_cRef;
+  LONG cr = InterlockedDecrement(&_cRef);
 
-  assert(_cRef >= 0);
+  assert(cr >= 0);
 
-  if (_cRef == 0)
+  if (cr == 0)
     delete this;
 
   return cr;
@@ -238,6 +238,19 @@ void WeaselTSF::_Reconnect() {
   }
 }
 
+static bool IsCurrentProcessElevated() {
+  HANDLE token = NULL;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+    return false;
+  TOKEN_ELEVATION elev = {0};
+  DWORD len = sizeof(elev);
+  bool elevated =
+      GetTokenInformation(token, TokenElevation, &elev, sizeof(elev), &len) &&
+      elev.TokenIsElevated != 0;
+  CloseHandle(token);
+  return elevated;
+}
+
 static unsigned int retry = 0;
 
 bool WeaselTSF::_EnsureServerConnected() {
@@ -256,24 +269,30 @@ bool WeaselTSF::_EnsureServerConnected() {
         pe.dwSize = sizeof(pe);
         if (Process32First(snap, &pe)) {
           do {
-            if (_wcsicmp(pe.szExeFile, L"WeaselServer.exe") == 0)
+            if (_wcsicmp(pe.szExeFile, L"TranslateIMEServer.exe") == 0)
               count++;
           } while (Process32Next(snap, &pe));
         }
         CloseHandle(snap);
         return count;
       };
+      // Never auto-launch the server elevated from an administrator host app,
+      // and hold a COM ref on this across the detached reconnect thread.
       if (!m_client.Echo() && GetLastError() != ERROR_ALREADY_EXISTS &&
-          !count_server_process()) {
+          !count_server_process() && !IsCurrentProcessElevated()) {
         std::wstring dir = _GetRootDir();
-        std::thread th([dir, this]() {
-          ShellExecuteW(NULL, L"open", (dir + L"\\start_service.bat").c_str(),
-                        NULL, dir.c_str(), SW_HIDE);
-          // wait 500ms, then reconnect
-          std::this_thread::sleep_for(std::chrono::milliseconds(500));
-          _Reconnect();
-        });
-        th.detach();
+        if (!dir.empty()) {
+          com_ptr<WeaselTSF> self(this);
+          std::thread th([dir, self]() {
+            ShellExecuteW(NULL, L"open",
+                          (dir + L"\\TranslateIMEServer.exe").c_str(), NULL,
+                          dir.c_str(), SW_SHOWNORMAL);
+            // wait 500ms, then reconnect
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            self->_Reconnect();
+          });
+          th.detach();
+        }
       }
       if (hMutex) {
         CloseHandle(hMutex);

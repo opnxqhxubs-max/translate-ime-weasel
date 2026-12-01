@@ -11,6 +11,12 @@ class SecurityAttribute {
 
  public:
   SecurityAttribute() : pd(NULL) { _Init(); }
+  ~SecurityAttribute() {
+    if (pd) {
+      LocalFree(pd);
+      pd = NULL;
+    }
+  }
   SECURITY_ATTRIBUTES* get_attr();
 };
 };  // namespace weasel

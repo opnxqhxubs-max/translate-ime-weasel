@@ -9,7 +9,6 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
-#include <winsparkle.h>
 
 #include "WeaselTrayIcon.h"
 

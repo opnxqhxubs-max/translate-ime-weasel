@@ -10,7 +10,7 @@ class PipeServer : public PipeChannel<DWORD, PipeMessage> {
  public:
   using ServerRunner = std::function<void()>;
   using Respond = std::function<void(Msg)>;
-  using ServerHandler = std::function<void(PipeMessage, Respond)>;
+  using ServerHandler = std::function<void(DWORD, bool, PipeMessage, Respond)>;
 
   PipeServer(std::wstring&& pn_cmd, SECURITY_ATTRIBUTES* s);
 
@@ -187,9 +187,10 @@ int ServerImpl::Run() {
   // auto handler = boost::bind(&ServerImpl::HandlePipeMessage, this);
   // auto listener = boost::bind(&PipeServer::Listen, channel.get(), handler);
   //
-  auto listener = [this](PipeMessage msg, PipeServer::Respond resp) -> void {
+  auto listener = [this](DWORD client_pid, bool is_app_container,
+                         PipeMessage msg, PipeServer::Respond resp) -> void {
     std::lock_guard guard(g_api_mutex);
-    HandlePipeMessage(msg, resp);
+    HandlePipeMessage(client_pid, is_app_container, msg, resp);
   };
   pipeThread = std::make_unique<boost::thread>(
       [this, &listener]() { channel->Listen(listener); });
@@ -411,8 +412,90 @@ DWORD ServerImpl::OnSetPasswordField(WEASEL_IPC_COMMAND uMsg,
   __result = _result;                     \
   }
 
+namespace {
+
+bool IsSessionScopedCommand(WEASEL_IPC_COMMAND msg) {
+  switch (msg) {
+    case WEASEL_IPC_ECHO:
+    case WEASEL_IPC_END_SESSION:
+    case WEASEL_IPC_PROCESS_KEY_EVENT:
+    case WEASEL_IPC_FOCUS_IN:
+    case WEASEL_IPC_FOCUS_OUT:
+    case WEASEL_IPC_UPDATE_INPUT_POS:
+    case WEASEL_IPC_COMMIT_COMPOSITION:
+    case WEASEL_IPC_CLEAR_COMPOSITION:
+    case WEASEL_IPC_SELECT_CANDIDATE_ON_CURRENT_PAGE:
+    case WEASEL_IPC_HIGHLIGHT_CANDIDATE_ON_CURRENT_PAGE:
+    case WEASEL_IPC_CHANGE_PAGE:
+    case WEASEL_IPC_REFRESH:
+    case WEASEL_IPC_SET_PASSWORD_FIELD:
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool IsPrivilegedServerCommand(WEASEL_IPC_COMMAND msg) {
+  return msg == WEASEL_IPC_SHUTDOWN_SERVER ||
+         msg == WEASEL_IPC_START_MAINTENANCE ||
+         msg == WEASEL_IPC_END_MAINTENANCE;
+}
+
+bool IsPipeClientAppContainer(HANDLE pipe) {
+  if (!ImpersonateNamedPipeClient(pipe))
+    return true;  // fail closed on impersonation error
+  HANDLE token = NULL;
+  bool is_ac = true;
+  if (OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token)) {
+    DWORD flag = 1;
+    DWORD len = sizeof(flag);
+    if (GetTokenInformation(token, TokenIsAppContainer, &flag, sizeof(flag),
+                            &len)) {
+      is_ac = (flag != 0);
+    }
+    CloseHandle(token);
+  }
+  RevertToSelf();
+  return is_ac;
+}
+
+}  // namespace
+
+bool ServerImpl::_OwnsSession(DWORD client_pid, DWORD session_id) const {
+  if (client_pid == 0 || session_id == 0)
+    return false;
+  auto it = m_session_owners.find(session_id);
+  return it != m_session_owners.end() && it->second == client_pid;
+}
+
 template <typename _Resp>
-void ServerImpl::HandlePipeMessage(PipeMessage pipe_msg, _Resp resp) {
+void ServerImpl::HandlePipeMessage(DWORD client_pid,
+                                   bool is_app_container,
+                                   PipeMessage pipe_msg,
+                                   _Resp resp) {
+  if (IsPrivilegedServerCommand(pipe_msg.Msg) && is_app_container) {
+    resp(0);
+    return;
+  }
+  if (IsSessionScopedCommand(pipe_msg.Msg) &&
+      !_OwnsSession(client_pid, pipe_msg.lParam)) {
+    resp(0);
+    return;
+  }
+  if (pipe_msg.Msg == WEASEL_IPC_TRAY_COMMAND &&
+      (LOWORD(pipe_msg.wParam) == ID_WEASELTRAY_ENABLE_ASCII ||
+       LOWORD(pipe_msg.wParam) == ID_WEASELTRAY_DISABLE_ASCII)) {
+    if (pipe_msg.lParam != 0) {
+      if (!_OwnsSession(client_pid, pipe_msg.lParam)) {
+        resp(0);
+        return;
+      }
+    } else if (is_app_container) {
+      resp(0);
+      return;
+    }
+  }
+
   DWORD result;
 
   MAP_PIPE_MSG_HANDLE(pipe_msg.Msg, pipe_msg.wParam, pipe_msg.lParam)
@@ -437,6 +520,23 @@ void ServerImpl::HandlePipeMessage(PipeMessage pipe_msg, _Resp resp) {
   PIPE_MSG_HANDLE(WEASEL_IPC_SET_PASSWORD_FIELD, OnSetPasswordField);
   PIPE_MSG_HANDLE(WEASEL_IPC_TRAY_COMMAND, OnCommand);
   END_MAP_PIPE_MSG_HANDLE(result);
+
+  if (pipe_msg.Msg == WEASEL_IPC_START_SESSION && result != 0 &&
+      client_pid != 0) {
+    if (m_session_owners.size() > 4096) {
+      for (auto it = m_session_owners.begin(); it != m_session_owners.end();) {
+        if (m_pRequestHandler && !m_pRequestHandler->FindSession(it->first))
+          it = m_session_owners.erase(it);
+        else
+          ++it;
+      }
+    }
+    m_session_owners[result] = client_pid;
+  } else if (pipe_msg.Msg == WEASEL_IPC_END_SESSION) {
+    m_session_owners.erase(pipe_msg.lParam);
+  } else if (pipe_msg.Msg == WEASEL_IPC_END_MAINTENANCE) {
+    m_session_owners.clear();
+  }
 
   resp(result);
 }
@@ -466,10 +566,19 @@ PipeServer::ServerRunner PipeServer::GetServerRunner(
 
 void PipeServer::_ProcessPipeThread(HANDLE pipe, ServerHandler const& handler) {
   try {
+    DWORD client_pid = 0;
+    GetNamedPipeClientProcessId(pipe, &client_pid);
+    bool checked_ac = false;
+    bool is_app_container = true;
     for (;;) {
       Res msg;
       _Receive(pipe, &msg, sizeof(msg));
-      handler(msg, [this, pipe](Msg resp) { _Send(pipe, resp); });
+      if (!checked_ac) {
+        is_app_container = IsPipeClientAppContainer(pipe);
+        checked_ac = true;
+      }
+      handler(client_pid, is_app_container, msg,
+              [this, pipe](Msg resp) { _Send(pipe, resp); });
     }
   } catch (...) {
     _FinalizePipe(pipe);

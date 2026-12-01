@@ -1,5 +1,6 @@
 target("WeaselServer")
   set_kind("binary")
+  set_basename("TranslateIMEServer")
   add_files("./*.cpp")
   add_rules("add_rcfiles", "subwin")
   add_links("imm32", "kernel32", "rime")
@@ -17,11 +18,11 @@ target("WeaselServer")
   end)
   after_build(function(target)
     if is_arch("x86") then
-      os.cp(path.join(target:targetdir(), "WeaselServer.exe"), "$(projectdir)/output/Win32")
-      os.cp(path.join(target:targetdir(), "WeaselServer.pdb"), "$(projectdir)/output/Win32")
+      os.cp(path.join(target:targetdir(), "TranslateIMEServer.exe"), "$(projectdir)/output/Win32")
+      os.cp(path.join(target:targetdir(), "TranslateIMEServer.pdb"), "$(projectdir)/output/Win32")
     else
-      os.cp(path.join(target:targetdir(), "WeaselServer.exe"), "$(projectdir)/output")
-      os.cp(path.join(target:targetdir(), "WeaselServer.pdb"), "$(projectdir)/output")
+      os.cp(path.join(target:targetdir(), "TranslateIMEServer.exe"), "$(projectdir)/output")
+      os.cp(path.join(target:targetdir(), "TranslateIMEServer.pdb"), "$(projectdir)/output")
     end
   end)
 
