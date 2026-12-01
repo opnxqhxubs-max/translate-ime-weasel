@@ -565,7 +565,8 @@ bool Worker::PostOnce(const wchar_t* path,
       }
       if (!state.bytes)
         break;
-      const DWORD to_read = (std::min)<DWORD>(state.bytes, 64 * 1024);
+      const DWORD to_read =
+          state.bytes < (64 * 1024) ? state.bytes : (64 * 1024);
       std::string chunk(to_read, '\0');
       state.bytes = 0;
       if (!WinHttpReadData(request, &chunk[0], to_read, NULL)) {
