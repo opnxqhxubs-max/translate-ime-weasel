@@ -189,9 +189,14 @@ struct Status {
 
 // 用於向前端告知設置信息
 struct Config {
-  Config() : inline_preedit(false) {}
-  void reset() { inline_preedit = false; }
+  Config() : inline_preedit(false), translate_pending(false) {}
+  void reset() {
+    inline_preedit = false;
+    translate_pending = false;
+  }
   bool inline_preedit;
+  // translate-ime (M4): a translation is on its way, keep asking (Refresh)
+  bool translate_pending;
 };
 
 struct UIStyle {

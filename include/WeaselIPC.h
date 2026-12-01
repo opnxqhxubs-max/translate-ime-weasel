@@ -32,6 +32,9 @@ enum WEASEL_IPC_COMMAND {
   WEASEL_IPC_SELECT_CANDIDATE_ON_CURRENT_PAGE,
   WEASEL_IPC_HIGHLIGHT_CANDIDATE_ON_CURRENT_PAGE,
   WEASEL_IPC_CHANGE_PAGE,
+  // translate-ime (M4): new commands go last so the old ones keep their values
+  WEASEL_IPC_REFRESH,             // reply again, nothing typed (async result)
+  WEASEL_IPC_SET_PASSWORD_FIELD,  // wParam 1: focus is in a password field
   WEASEL_IPC_LAST_COMMAND
 };
 
@@ -85,6 +88,9 @@ struct RequestHandler {
   virtual void EndMaintenance() {}
   virtual void SetOption(DWORD session_id, const std::string& opt, bool val) {}
   virtual void UpdateColorTheme(BOOL darkMode) {}
+  // translate-ime (M4)
+  virtual BOOL Refresh(DWORD session_id, EatLine eat) { return FALSE; }
+  virtual void SetPasswordField(DWORD session_id, bool password) {}
 };
 
 // 處理server端回應之物件
@@ -146,6 +152,10 @@ class Client {
   void TrayCommand(UINT menuId);
   // 读取server返回的数据
   bool GetResponseData(ResponseHandler handler);
+  // translate-ime (M4): ask for a fresh reply without a key event
+  bool Refresh();
+  // translate-ime (M4): tell the server whether focus is in a password field
+  void SetPasswordField(bool password);
 
  private:
   ClientImpl* m_pImpl;

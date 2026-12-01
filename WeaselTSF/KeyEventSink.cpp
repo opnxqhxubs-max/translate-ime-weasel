@@ -21,6 +21,12 @@ void WeaselTSF::_ProcessKeyEvent(WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
     *pfEaten = FALSE;
     return;
   }
+  // translate-ime (M4): the server must know about a password field before
+  // the first key typed into it
+  if (_passwordDirty) {
+    m_client.SetPasswordField(_passwordField);
+    _passwordDirty = false;
+  }
   weasel::KeyEvent ke;
   GetKeyboardState(_lpbKeyState);
   if (!ConvertKeyEvent(static_cast<UINT>(wParam), lParam, _lpbKeyState, ke)) {
@@ -66,6 +72,7 @@ STDMETHODIMP WeaselTSF::OnSetFocus(BOOL fForeground) {
   if (fForeground)
     m_client.FocusIn();
   else {
+    _SetRefreshTimer(false);  // translate-ime (M4)
     m_client.FocusOut();
     _AbortComposition();
   }

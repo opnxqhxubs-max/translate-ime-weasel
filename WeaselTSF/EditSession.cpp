@@ -1,9 +1,19 @@
 #include "stdafx.h"
 #include "WeaselTSF.h"
 #include "CandidateList.h"
+#include "EditSession.h"
 #include "ResponseParser.h"
 
+#include <InputScope.h>
+#include <mutex>
+
 STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
+  // the reply of the request sent right before _UpdateComposition
+  _responseUnread = false;
+  return _ApplyResponse(ec);
+}
+
+HRESULT WeaselTSF::_ApplyResponse(TfEditCookie ec) {
   // get commit string from server
   std::wstring commit;
   weasel::Config config;
@@ -66,5 +76,177 @@ STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
     _UpdateUI(*context, _status);
   }
 
+  // translate-ime (M4): keep asking while the server waits for a translation
+  if (ok)
+    _SetRefreshTimer(config.translate_pending);
+
   return TRUE;
+}
+
+// ---------------------------------------------------------------------------
+// translate-ime (M4): the server cannot push, so while a reply says
+// config.translate_pending=1 a thread timer asks again every 120 ms: an async
+// edit session sends WEASEL_IPC_REFRESH and applies the reply like a key's
+// (new candidates, or the commit of an Enter pressed too early).
+
+namespace {
+
+const UINT kRefreshIntervalMs = 120;
+const int kRefreshMaxTicks = 250;  // ~30 s; the agent gives up after 10 s
+
+// thread timers have no window; map the timer id back to its text service
+std::mutex g_refreshMutex;
+std::map<UINT_PTR, WeaselTSF*> g_refreshOwners;
+
+class CRefreshEditSession : public CEditSession {
+ public:
+  CRefreshEditSession(com_ptr<WeaselTSF> pTextService,
+                      com_ptr<ITfContext> pContext)
+      : CEditSession(pTextService, pContext) {}
+  STDMETHODIMP DoEditSession(TfEditCookie ec) {
+    return _pTextService->_RefreshFromServer(ec);
+  }
+};
+
+class CInputScopeEditSession : public CEditSession {
+ public:
+  CInputScopeEditSession(com_ptr<WeaselTSF> pTextService,
+                         com_ptr<ITfContext> pContext)
+      : CEditSession(pTextService, pContext) {}
+  STDMETHODIMP DoEditSession(TfEditCookie ec) {
+    _pTextService->_UpdatePasswordField(ec, _pContext);
+    return S_OK;
+  }
+};
+
+// GUID_PROP_INPUTSCOPE (InputScope.h only declares it)
+const GUID kPropInputScope = {
+    0x1713dd5a,
+    0x68e7,
+    0x4a5b,
+    {0x9a, 0xf6, 0x59, 0x2a, 0x59, 0x5c, 0x77, 0x8d}};
+
+}  // namespace
+
+void WeaselTSF::_SetRefreshTimer(bool on) {
+  if (on) {
+    _refreshTicks = 0;
+    if (_refreshTimer)
+      return;
+    _refreshTimer = SetTimer(NULL, 0, kRefreshIntervalMs, _RefreshTimerProc);
+    if (_refreshTimer) {
+      AddRef();  // the timer keeps us alive until it is killed
+      std::lock_guard<std::mutex> lock(g_refreshMutex);
+      g_refreshOwners[_refreshTimer] = this;
+    }
+  } else if (_refreshTimer) {
+    KillTimer(NULL, _refreshTimer);
+    {
+      std::lock_guard<std::mutex> lock(g_refreshMutex);
+      g_refreshOwners.erase(_refreshTimer);
+    }
+    _refreshTimer = 0;
+    _refreshQueued = false;
+    Release();  // may delete this: nothing after it
+  }
+}
+
+void CALLBACK WeaselTSF::_RefreshTimerProc(HWND hwnd,
+                                           UINT msg,
+                                           UINT_PTR id,
+                                           DWORD time) {
+  WeaselTSF* owner = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(g_refreshMutex);
+    auto it = g_refreshOwners.find(id);
+    if (it != g_refreshOwners.end())
+      owner = it->second;
+  }
+  if (owner)
+    owner->_OnRefreshTimer();
+  else
+    KillTimer(NULL, id);
+}
+
+void WeaselTSF::_OnRefreshTimer() {
+  if (++_refreshTicks > kRefreshMaxTicks || _pEditSessionContext == nullptr) {
+    _SetRefreshTimer(false);
+    return;
+  }
+  // a key's reply is still waiting for its own edit session (applying it
+  // would be overwritten by ours), or our previous session hasn't run yet
+  if (_responseUnread || _refreshQueued)
+    return;
+  com_ptr<CRefreshEditSession> pEditSession;
+  pEditSession.Attach(new CRefreshEditSession(this, _pEditSessionContext));
+  HRESULT hrSession = E_FAIL;
+  HRESULT hr = _pEditSessionContext->RequestEditSession(
+      _tfClientId, pEditSession, TF_ES_ASYNC | TF_ES_READWRITE, &hrSession);
+  _refreshQueued = SUCCEEDED(hr) && hrSession == TF_S_ASYNC;
+}
+
+HRESULT WeaselTSF::_RefreshFromServer(TfEditCookie ec) {
+  _refreshQueued = false;
+  if (_responseUnread)  // a key came in meanwhile; its session applies it
+    return S_OK;
+  if (!m_client.Refresh()) {  // no session, or an old server
+    _SetRefreshTimer(false);
+    return S_OK;
+  }
+  return _ApplyResponse(ec);
+}
+
+void WeaselTSF::_CheckInputScope() {
+  if (_pTextEditSinkContext == nullptr) {
+    if (_passwordField) {
+      _passwordField = false;
+      _passwordDirty = true;
+    }
+    return;
+  }
+  com_ptr<CInputScopeEditSession> pEditSession;
+  pEditSession.Attach(
+      new CInputScopeEditSession(this, _pTextEditSinkContext));
+  HRESULT hrSession;
+  _pTextEditSinkContext->RequestEditSession(
+      _tfClientId, pEditSession, TF_ES_ASYNCDONTCARE | TF_ES_READ, &hrSession);
+}
+
+void WeaselTSF::_UpdatePasswordField(TfEditCookie ec,
+                                     com_ptr<ITfContext> pContext) {
+  bool password = false;
+  com_ptr<ITfReadOnlyProperty> pProperty;
+  com_ptr<ITfRange> pRange;
+  if (SUCCEEDED(pContext->GetAppProperty(kPropInputScope, &pProperty)) &&
+      pProperty != nullptr && SUCCEEDED(pContext->GetStart(ec, &pRange)) &&
+      pRange != nullptr) {
+    VARIANT var;
+    VariantInit(&var);
+    if (SUCCEEDED(pProperty->GetValue(ec, pRange, &var)) &&
+        var.vt == VT_UNKNOWN && var.punkVal != nullptr) {
+      com_ptr<ITfInputScope> pInputScope;
+      if (SUCCEEDED(var.punkVal->QueryInterface(__uuidof(ITfInputScope),
+                                                (void**)&pInputScope)) &&
+          pInputScope != nullptr) {
+        InputScope* scopes = NULL;
+        UINT count = 0;
+        if (SUCCEEDED(pInputScope->GetInputScopes(&scopes, &count)) &&
+            scopes) {
+          for (UINT i = 0; i < count; ++i) {
+            // IS_PASSWORD, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN,
+            // IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET
+            const int s = (int)scopes[i];
+            if (s == 31 || (s >= 63 && s <= 66))
+              password = true;
+          }
+          CoTaskMemFree(scopes);
+        }
+      }
+    }
+    VariantClear(&var);
+  }
+  if (password != _passwordField) {
+    _passwordField = password;
+    _passwordDirty = true;
+  }
 }

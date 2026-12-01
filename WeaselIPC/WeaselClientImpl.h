@@ -28,6 +28,8 @@ class ClientImpl {
   void FocusOut();
   void TrayCommand(UINT menuId);
   bool GetResponseData(ResponseHandler const& handler);
+  bool Refresh();
+  void SetPasswordField(bool password);
 
  protected:
   void _InitializeClientInfo();

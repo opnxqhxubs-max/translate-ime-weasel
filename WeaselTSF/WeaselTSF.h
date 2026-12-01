@@ -151,6 +151,19 @@ class WeaselTSF : public ITfTextInputProcessorEx,
                                         ITfRange* pRangeComposition);
   BOOL _InitDisplayAttributeGuidAtom();
 
+  /* translate-ime (M4): async refresh while a translation is pending */
+  HRESULT _ApplyResponse(TfEditCookie ec);
+  HRESULT _RefreshFromServer(TfEditCookie ec);
+  void _SetRefreshTimer(bool on);
+  void _OnRefreshTimer();
+  static void CALLBACK _RefreshTimerProc(HWND hwnd,
+                                         UINT msg,
+                                         UINT_PTR id,
+                                         DWORD time);
+  /* translate-ime (M4): no translation in password fields */
+  void _CheckInputScope();
+  void _UpdatePasswordField(TfEditCookie ec, com_ptr<ITfContext> pContext);
+
   com_ptr<ITfThreadMgr> _GetThreadMgr() { return _pThreadMgr; }
   void HandleUICallback(size_t* const sel,
                         size_t* const hov,
@@ -241,4 +254,12 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   std::shared_ptr<weasel::Context> _pendingUIContext;
   weasel::Status _pendingUIStatus;
   bool _hasPendingUI = false;
+
+  /* translate-ime (M4) */
+  UINT_PTR _refreshTimer = 0;
+  int _refreshTicks = 0;
+  bool _refreshQueued = false;   // a refresh edit session is waiting to run
+  bool _responseUnread = false;  // a key's reply waits for its edit session
+  bool _passwordField = false;
+  bool _passwordDirty = false;   // tell the server before the next key
 };

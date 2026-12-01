@@ -1,11 +1,20 @@
 #pragma once
 #include <WeaselIPC.h>
 #include <WeaselUI.h>
+#include <cstdint>
+#include <deque>
 #include <map>
+#include <memory>
+#include <set>
 #include <string>
 #include <mutex>
 
 #include <rime_api.h>
+
+namespace translate_ime {
+class Worker;
+struct Result;
+}  // namespace translate_ime
 
 struct CaseInsensitiveCompare {
   bool operator()(const std::string& str1, const std::string& str2) const {
@@ -33,6 +42,25 @@ struct SessionStatus {
 };
 typedef std::map<DWORD, SessionStatus> SessionStatusMap;
 typedef DWORD WeaselSessionId;
+
+// translate-ime: per-session state of the translation buffer (SPEC 3.2).
+struct TranslateState {
+  std::wstring buffer;  // zh_buffer: Chinese waiting to be translated
+  uint64_t seq = 0;     // bumped whenever buffer (or target language) changes
+  bool pending_commit = false;  // Enter pressed before the result arrived
+  int pending_which = -1;       // item to commit then, -1 = highlighted one
+  int selected = -1;            // 0 formal, 1 casual, 2 original; -1 = default
+  int default_selected = 1;     // from the agent's style for this app
+  int mouse_select = -1;        // item clicked, committed on the VK_SELECT key
+  bool cycling = false;         // waiting for /lang/cycle
+  std::wstring commit;          // text to send with the next reply
+  std::wstring target_name;     // last known target language name
+  std::set<int> eaten_keys;     // key-downs we ate; eat their key-ups too
+  std::deque<std::wstring> history;  // last committed translations
+  bool password_field = false;   // M4: focus is in a password field
+  bool refresh_capable = false;  // M4: the front end polls (WEASEL_IPC_REFRESH)
+};
+typedef std::map<DWORD, TranslateState> TranslateStateMap;
 
 void LoadWeaselUIStyle(RimeConfig* config,
                        weasel::UIStyle& style,
@@ -68,6 +96,8 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
                          const std::string& opt,
                          bool val);
   virtual void UpdateColorTheme(BOOL darkMode);
+  virtual BOOL Refresh(WeaselSessionId ipc_id, EatLine eat);
+  virtual void SetPasswordField(WeaselSessionId ipc_id, bool password);
 
   void OnUpdateUI(std::function<void()> const& cb);
 
@@ -90,6 +120,25 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   void _UpdateShowNotifications(RimeConfig* config, bool initialize = false);
 
   void _UpdateInlinePreeditStatus(WeaselSessionId ipc_id);
+
+  // translate-ime (SPEC 3)
+  BOOL _RimeProcessKey(weasel::KeyEvent keyEvent, RimeSessionId session_id);
+  BOOL _TranslateProcessKey(weasel::KeyEvent keyEvent, WeaselSessionId ipc_id);
+  bool _TranslateOn(WeaselSessionId ipc_id);
+  bool _TranslateOwnMenu(WeaselSessionId ipc_id);
+  void _TranslateAppend(WeaselSessionId ipc_id, const std::wstring& text);
+  void _TranslateSubmit(WeaselSessionId ipc_id, bool cycle_lang);
+  void _TranslateEnter(WeaselSessionId ipc_id, int which);
+  bool _TranslateCommit(WeaselSessionId ipc_id, int which);
+  void _TranslateReset(WeaselSessionId ipc_id);
+  int _TranslateSelected(TranslateState& tr, const translate_ime::Result* r);
+  std::wstring _TranslateAux(WeaselSessionId ipc_id, bool rime_composing);
+  void _TranslateMenu(WeaselSessionId ipc_id, weasel::CandidateInfo& cinfo);
+  void _LoadTranslateSettings(RimeConfig* config);
+  TranslateStateMap m_translate;
+  std::unique_ptr<translate_ime::Worker> m_translator;
+  int m_lang_cycle_keycode;
+  int m_lang_cycle_mask;
 
   RimeSessionId to_session_id(WeaselSessionId ipc_id) {
     return m_session_status_map[ipc_id].session_id;

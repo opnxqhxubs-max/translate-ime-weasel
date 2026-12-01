@@ -374,6 +374,27 @@ DWORD ServerImpl::OnChangePage(WEASEL_IPC_COMMAND uMsg,
   return 0;
 }
 
+// translate-ime (M4): the DLL polls while a translation is on its way
+DWORD ServerImpl::OnRefresh(WEASEL_IPC_COMMAND uMsg,
+                            DWORD wParam,
+                            DWORD lParam) {
+  if (!m_pRequestHandler)
+    return 0;
+  auto eat = [this](std::wstring& msg) -> bool {
+    *channel << msg;
+    return true;
+  };
+  return m_pRequestHandler->Refresh(lParam, eat);
+}
+
+DWORD ServerImpl::OnSetPasswordField(WEASEL_IPC_COMMAND uMsg,
+                                     DWORD wParam,
+                                     DWORD lParam) {
+  if (m_pRequestHandler)
+    m_pRequestHandler->SetPasswordField(lParam, wParam != 0);
+  return 0;
+}
+
 #define MAP_PIPE_MSG_HANDLE(__msg, __wParam, __lParam) \
   {                                                    \
     auto lParam = __lParam;                            \
@@ -412,6 +433,8 @@ void ServerImpl::HandlePipeMessage(PipeMessage pipe_msg, _Resp resp) {
   PIPE_MSG_HANDLE(WEASEL_IPC_HIGHLIGHT_CANDIDATE_ON_CURRENT_PAGE,
                   OnHighlightCandidateOnCurrentPage);
   PIPE_MSG_HANDLE(WEASEL_IPC_CHANGE_PAGE, OnChangePage);
+  PIPE_MSG_HANDLE(WEASEL_IPC_REFRESH, OnRefresh);
+  PIPE_MSG_HANDLE(WEASEL_IPC_SET_PASSWORD_FIELD, OnSetPasswordField);
   PIPE_MSG_HANDLE(WEASEL_IPC_TRAY_COMMAND, OnCommand);
   END_MAP_PIPE_MSG_HANDLE(result);
 

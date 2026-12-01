@@ -12,6 +12,8 @@
 #include <regex>
 #include <rime_api.h>
 
+#include "TranslateClient.h"
+
 #define TRANSPARENT_COLOR 0x00000000
 
 using namespace weasel;
@@ -34,7 +36,10 @@ RimeWithWeaselHandler::RimeWithWeaselHandler(UI* ui)
       m_current_dark_mode(false),
       m_global_ascii_mode(false),
       m_show_notifications_time(1200),
-      _UpdateUICallback(NULL) {
+      _UpdateUICallback(NULL),
+      m_translator(std::make_unique<translate_ime::Worker>()),
+      m_lang_cycle_keycode('l'),
+      m_lang_cycle_mask(ibus::CONTROL_MASK) {
   LOG(INFO) << "constructing RimeWithWeaselHandler";
   m_ui->InServer() = true;
   rime_api = rime_get_api();
@@ -57,6 +62,8 @@ RimeWithWeaselHandler::~RimeWithWeaselHandler() {
   m_show_notifications.clear();
   m_session_status_map.clear();
   m_app_options.clear();
+  m_translate.clear();
+  m_translator.reset();
 }
 
 bool add_session = false;
@@ -143,6 +150,7 @@ void RimeWithWeaselHandler::Initialize() {
                                   &m_show_notifications_time))
       m_show_notifications_time = 1200;
     _LoadAppOptions(&config, m_app_options);
+    _LoadTranslateSettings(&config);
     rime_api->config_close(&config);
   }
   m_last_schema_id.clear();
@@ -152,6 +160,8 @@ void RimeWithWeaselHandler::Finalize() {
   m_active_session = 0;
   m_disabled = true;
   m_session_status_map.clear();
+  m_translate.clear();
+  m_translator->CancelAll();
   LOG(INFO) << "Finalizing la rime.";
   rime_api->finalize();
 }
@@ -190,6 +200,8 @@ DWORD RimeWithWeaselHandler::AddSession(LPWSTR buffer, EatLine eat) {
   SessionStatus& session_status = new_session_status(ipc_id);
   session_status.style = m_base_style;
   session_status.session_id = session_id;
+  m_translate[ipc_id] = TranslateState();  // translate-ime: fresh state
+  m_translator->Cancel(ipc_id);
   _ReadClientInfo(ipc_id, buffer);
 
   RIME_STRUCT(RimeStatus, status);
@@ -225,6 +237,8 @@ DWORD RimeWithWeaselHandler::RemoveSession(WeaselSessionId ipc_id) {
   // TODO: force committing? otherwise current composition would be lost
   rime_api->destroy_session(to_session_id(ipc_id));
   m_session_status_map.erase(ipc_id);
+  m_translate.erase(ipc_id);
+  m_translator->Cancel(ipc_id);
   m_active_session = 0;
   return 0;
 }
@@ -271,6 +285,16 @@ BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
   if (m_disabled)
     return FALSE;
   RimeSessionId session_id = to_session_id(ipc_id);
+  BOOL handled = _TranslateOn(ipc_id) ? _TranslateProcessKey(keyEvent, ipc_id)
+                                      : _RimeProcessKey(keyEvent, session_id);
+  _Respond(ipc_id, eat);
+  _UpdateUI(ipc_id);
+  m_active_session = ipc_id;
+  return handled;
+}
+
+BOOL RimeWithWeaselHandler::_RimeProcessKey(KeyEvent keyEvent,
+                                            RimeSessionId session_id) {
   Bool handled = rime_api->process_key(session_id, keyEvent.keycode,
                                        expand_ibus_modifier(keyEvent.mask));
   // vim_mode when keydown only
@@ -287,9 +311,6 @@ BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
       rime_api->set_option(session_id, "ascii_mode", True);
     }
   }
-  _Respond(ipc_id, eat);
-  _UpdateUI(ipc_id);
-  m_active_session = ipc_id;
   return (BOOL)handled;
 }
 
@@ -318,6 +339,13 @@ void RimeWithWeaselHandler::SelectCandidateOnCurrentPage(
              << ", index = " << index;
   if (m_disabled)
     return;
+  // translate-ime: our own menu (SPEC 3.5). The DLL follows up with a
+  // VK_SELECT key event, which commits the clicked item.
+  if (_TranslateOwnMenu(ipc_id)) {
+    if (index <= 2)
+      m_translate[ipc_id].mouse_select = (int)index;
+    return;
+  }
   rime_api->select_candidate_on_current_page(to_session_id(ipc_id), index);
 }
 
@@ -327,8 +355,15 @@ bool RimeWithWeaselHandler::HighlightCandidateOnCurrentPage(
     EatLine eat) {
   DLOG(INFO) << "highlight candidate on current page, ipc_id = " << ipc_id
              << ", index = " << index;
-  bool res = rime_api->highlight_candidate_on_current_page(
-      to_session_id(ipc_id), index);
+  bool res;
+  if (_TranslateOwnMenu(ipc_id)) {
+    res = index <= 2;
+    if (res)
+      m_translate[ipc_id].selected = (int)index;
+  } else {
+    res = rime_api->highlight_candidate_on_current_page(to_session_id(ipc_id),
+                                                        index);
+  }
   _Respond(ipc_id, eat);
   _UpdateUI(ipc_id);
   return res;
@@ -339,7 +374,9 @@ bool RimeWithWeaselHandler::ChangePage(bool backward,
                                        EatLine eat) {
   DLOG(INFO) << "change page, ipc_id = " << ipc_id
              << (backward ? "backward" : "foreward");
-  bool res = rime_api->change_page(to_session_id(ipc_id), backward);
+  // translate-ime: our own menu has a single page
+  bool res = !_TranslateOwnMenu(ipc_id) &&
+             rime_api->change_page(to_session_id(ipc_id), backward);
   _Respond(ipc_id, eat);
   _UpdateUI(ipc_id);
   return res;
@@ -428,6 +465,9 @@ void RimeWithWeaselHandler::_ReadClientInfo(WeaselSessionId ipc_id,
       to_lower(lwr);
       app_name = wtou8(lwr.substr(kClientAppKey.length()));
     }
+    // translate-ime (M4): the front end polls while a translation is pending
+    if (line == L"session.translate_refresh=1")
+      m_translate[ipc_id].refresh_capable = true;
   }
   SessionStatus& session_status = get_session_status(ipc_id);
   RimeSessionId session_id = session_status.session_id;
@@ -488,6 +528,8 @@ void RimeWithWeaselHandler::EndMaintenance() {
     _UpdateUI(0);
   }
   m_session_status_map.clear();
+  m_translate.clear();
+  m_translator->CancelAll();
 }
 
 void RimeWithWeaselHandler::SetOption(WeaselSessionId ipc_id,
@@ -753,13 +795,42 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
 
   SessionStatus& session_status = get_session_status(ipc_id);
   RimeSessionId session_id = session_status.session_id;
+  // translate-ime: with translate_mode on, what Rime commits goes into the
+  // translation buffer instead of the document (SPEC 3.3).
+  const bool translate_switch =
+      !!rime_api->get_option(session_id, "translate_mode");
+  TranslateState& tr = m_translate[ipc_id];
+  // in a password field translation is suspended: no interception, no UI,
+  // and the buffer is neither shown nor committed there (M4)
+  const bool translate_on = translate_switch && !tr.password_field;
+  std::wstring commit_text;
+  commit_text.swap(tr.commit);  // decided by our own keys (Enter etc.)
   RIME_STRUCT(RimeCommit, commit);
   if (rime_api->get_commit(session_id, &commit)) {
-    actions.push_back("commit");
-    std::wstring commit_text_w = escape_string(u8tow(commit.text));
-    body.append(L"commit=").append(commit_text_w).append(L"\n");
+    std::wstring text = u8tow(commit.text);
     rime_api->free_commit(&commit);
+    // session_status.status is still the previous state here
+    if (translate_on &&
+        (session_status.status.is_composing || !tr.buffer.empty()))
+      _TranslateAppend(ipc_id, text);
+    else
+      commit_text += text;
   }
+  if (!translate_switch && !tr.buffer.empty()) {
+    // switched off with text still waiting: commit the original (SPEC 3.1)
+    commit_text = tr.buffer + commit_text;
+    _TranslateReset(ipc_id);
+  } else if (translate_on && tr.pending_commit &&
+             _TranslateCommit(ipc_id, tr.pending_which)) {
+    // Enter was pressed before the translation arrived (SPEC 3.8)
+    commit_text += tr.commit;
+    tr.commit.clear();
+  }
+  if (!commit_text.empty()) {
+    actions.push_back("commit");
+    body.append(L"commit=").append(escape_string(commit_text)).append(L"\n");
+  }
+  const bool own_text = translate_on && !tr.buffer.empty();
 
   bool is_composing = false;
   RIME_STRUCT(RimeStatus, status);
@@ -771,7 +842,7 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
         .append(Bool_wstring[!!status.is_ascii_mode])
         .append(L"\n")
         .append(L"status.composing=")
-        .append(Bool_wstring[!!status.is_composing])
+        .append(Bool_wstring[!!status.is_composing || own_text])
         .append(L"\n")
         .append(L"status.disabled=")
         .append(Bool_wstring[!!status.is_disabled])
@@ -806,8 +877,13 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
       const auto& start = ctx.composition.sel_start;
       const auto& end = ctx.composition.sel_end;
       const auto& cursor = ctx.composition.cursor_pos;
-      static const auto u8towstring = [](const char* u8str, int len = 0) {
-        return std::to_wstring(utf8towcslen(u8str, len));
+      // translate-ime: the buffer is shown in front of Rime's preedit, so
+      // every offset moves by its length (SPEC 3.6)
+      const std::wstring prefix =
+          own_text ? escape_string(tr.buffer) : std::wstring();
+      const int shift = own_text ? (int)tr.buffer.size() : 0;
+      const auto u8towstring = [shift](const char* u8str, int len = 0) {
+        return std::to_wstring(shift + utf8towcslen(u8str, len));
       };
       actions.push_back("ctx");
       switch (session_status.style.preedit_type) {
@@ -818,6 +894,7 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
             const std::wstring first_w = escape_string(u8tow(first_utf8));
             const std::wstring tmp = u8towstring(first_utf8, (int)first_len);
             body.append(L"ctx.preedit=")
+                .append(prefix)
                 .append(first_w)
                 .append(L"\n")
                 .append(L"ctx.preedit.cursor=")
@@ -833,6 +910,7 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
         }
         case UIStyle::COMPOSITION: {
           body.append(L"ctx.preedit=")
+              .append(prefix)
               .append(escape_string(u8tow(preedit)))
               .append(L"\n");
           if (start <= end) {
@@ -848,6 +926,7 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
         }
         case UIStyle::PREVIEW_ALL: {
           body.append(L"ctx.preedit=")
+              .append(prefix)
               .append(escape_string(u8tow(preedit)))
               .append(L"  [");
           auto label_valid = session_status.style.label_font_point > 0;
@@ -903,11 +982,42 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
     rime_api->free_context(&ctx);
   }
 
+  // translate-ime: pseudo composition while text waits in the buffer
+  // (SPEC 3.6). Rime idle: our own menu [formal, casual, original].
+  if (own_text) {
+    if (!is_composing) {
+      actions.push_back("ctx");
+      const std::wstring len = std::to_wstring(tr.buffer.size());
+      body.append(L"ctx.preedit=")
+          .append(escape_string(tr.buffer))
+          .append(L"\n")
+          .append(L"ctx.preedit.cursor=")
+          .append(len + L"," + len + L"," + len)
+          .append(L"\n");
+      CandidateInfo own;
+      _TranslateMenu(ipc_id, own);
+      std::wstringstream ss;
+      boost::archive::text_woarchive oa(ss);
+      oa << own;
+      body.append(L"ctx.cand=").append(ss.str()).append(L"\n");
+    }
+    body.append(L"ctx.aux=")
+        .append(escape_string(_TranslateAux(ipc_id, is_composing)))
+        .append(L"\n");
+  }
+
   // configuration information
   actions.push_back("config");
   body.append(L"config.inline_preedit=")
       .append(std::to_wstring((int)session_status.style.inline_preedit))
       .append(L"\n");
+  // translate-ime (M4): the translation hasn't arrived yet; the DLL keeps
+  // asking with WEASEL_IPC_REFRESH until this line is gone
+  if (own_text) {
+    translate_ime::Result r;
+    if (!m_translator->GetResult(ipc_id, tr.seq, r))
+      body.append(L"config.translate_pending=1\n");
+  }
 
   // style
   if (!session_status.__synced) {
@@ -1506,4 +1616,404 @@ void RimeWithWeaselHandler::_UpdateInlinePreeditStatus(WeaselSessionId ipc_id) {
   rime_api->set_option(session_id, "inline_preedit", Bool(inline_preedit));
   // show soft cursor on weasel panel but not inline
   rime_api->set_option(session_id, "soft_cursor", Bool(!inline_preedit));
+}
+
+// ---------------------------------------------------------------------------
+// translate-ime (SPEC 3): with translate_mode on, Chinese collects in a
+// per-session buffer in front of Rime, gets translated in the background and
+// is committed as the translation on Enter.
+//   A  Rime composing          keys go to Rime, its commits join the buffer
+//   B  Rime idle, buffer set   keys are ours (our menu: formal/casual/original)
+//   C  Rime idle, buffer empty untouched weasel behaviour
+
+namespace {
+
+const int kModifierMasks = ibus::CONTROL_MASK | ibus::ALT_MASK |
+                           ibus::SUPER_MASK | ibus::HYPER_MASK |
+                           ibus::META_MASK;
+
+bool IsModifierKey(int keycode) {
+  return keycode >= ibus::Shift_L && keycode <= ibus::Hyper_R;
+}
+
+// The character a key types when Rime ignores it, 0 for none.
+wchar_t PrintableChar(int keycode) {
+  if (keycode >= 0x20 && keycode < 0x7f)
+    return (wchar_t)keycode;
+  if (keycode >= 0xa0 && keycode < 0xfd00)  // from ToUnicodeEx in the DLL
+    return (wchar_t)keycode;
+  if (keycode == ibus::KP_Space)
+    return L' ';
+  if (keycode == ibus::KP_Equal)
+    return L'=';
+  if (keycode >= ibus::KP_Multiply && keycode <= ibus::KP_9)
+    return (wchar_t)(keycode - 0xff80);  // keypad keysyms mirror ASCII
+  return 0;
+}
+
+// "Control+l" -> 'l' + CONTROL_MASK. Single characters and F1..F12 only.
+bool ParseKeySpec(const std::string& spec, int& keycode, int& mask) {
+  std::vector<std::string> parts;
+  size_t start = 0;
+  for (size_t pos; (pos = spec.find('+', start)) != std::string::npos;) {
+    parts.push_back(spec.substr(start, pos - start));
+    start = pos + 1;
+  }
+  parts.push_back(spec.substr(start));
+  int m = 0;
+  for (size_t i = 0; i + 1 < parts.size(); ++i) {
+    const std::string& p = parts[i];
+    if (p == "Control" || p == "Ctrl")
+      m |= ibus::CONTROL_MASK;
+    else if (p == "Shift")
+      m |= ibus::SHIFT_MASK;
+    else if (p == "Alt")
+      m |= ibus::ALT_MASK;
+    else if (p == "Super" || p == "Win")
+      m |= ibus::SUPER_MASK;
+    else
+      return false;
+  }
+  const std::string& key = parts.back();
+  if (key.size() == 1) {
+    keycode = (unsigned char)key[0];
+  } else if (key.size() <= 3 && (key[0] == 'F' || key[0] == 'f')) {
+    const int n = atoi(key.c_str() + 1);
+    if (n < 1 || n > 12)
+      return false;
+    keycode = ibus::F1 + n - 1;
+  } else {
+    return false;
+  }
+  mask = m;
+  return true;
+}
+
+bool MatchesKey(const KeyEvent& ke, int keycode, int mask) {
+  const int mods = ke.mask & (kModifierMasks | ibus::SHIFT_MASK);
+  if (mods != mask)
+    return false;
+  int a = ke.keycode, b = keycode;
+  if (a < 0x80 && b < 0x80) {  // CapsLock flips the case of letters
+    a = tolower(a);
+    b = tolower(b);
+  }
+  return a == b;
+}
+
+}  // namespace
+
+void RimeWithWeaselHandler::_LoadTranslateSettings(RimeConfig* config) {
+  int port = 18765, timeout_ms = 10000, debounce_ms = 250;
+  rime_api->config_get_int(config, "translate/port", &port);
+  rime_api->config_get_int(config, "translate/timeout_ms", &timeout_ms);
+  rime_api->config_get_int(config, "translate/debounce_ms", &debounce_ms);
+  m_translator->Configure(port, timeout_ms, debounce_ms);
+  char key[64] = {0};
+  if (rime_api->config_get_string(config, "translate/lang_cycle_key", key,
+                                  sizeof(key) - 1)) {
+    int keycode = 0, mask = 0;
+    if (ParseKeySpec(key, keycode, mask)) {
+      m_lang_cycle_keycode = keycode;
+      m_lang_cycle_mask = mask;
+    } else {
+      LOG(WARNING) << "translate/lang_cycle_key not understood: " << key;
+    }
+  }
+}
+
+bool RimeWithWeaselHandler::_TranslateOn(WeaselSessionId ipc_id) {
+  auto it = m_translate.find(ipc_id);
+  if (it != m_translate.end() && it->second.password_field)
+    return false;
+  return !!rime_api->get_option(to_session_id(ipc_id), "translate_mode");
+}
+
+BOOL RimeWithWeaselHandler::Refresh(WeaselSessionId ipc_id, EatLine eat) {
+  if (m_disabled ||
+      m_session_status_map.find(ipc_id) == m_session_status_map.end())
+    return FALSE;
+  m_translate[ipc_id].refresh_capable = true;
+  // no key, no Rime call: just the current state (a translation may have
+  // arrived, or a pending Enter can commit now)
+  return _Respond(ipc_id, eat) ? TRUE : FALSE;
+}
+
+void RimeWithWeaselHandler::SetPasswordField(WeaselSessionId ipc_id,
+                                             bool password) {
+  if (m_session_status_map.find(ipc_id) == m_session_status_map.end())
+    return;
+  m_translate[ipc_id].password_field = password;
+}
+
+bool RimeWithWeaselHandler::_TranslateOwnMenu(WeaselSessionId ipc_id) {
+  auto it = m_translate.find(ipc_id);
+  if (it == m_translate.end() || it->second.buffer.empty())
+    return false;
+  RimeSessionId session_id = to_session_id(ipc_id);
+  if (!_TranslateOn(ipc_id))
+    return false;
+  bool composing = false;
+  RIME_STRUCT(RimeStatus, status);
+  if (rime_api->get_status(session_id, &status)) {
+    composing = !!status.is_composing;
+    rime_api->free_status(&status);
+  }
+  return !composing;
+}
+
+BOOL RimeWithWeaselHandler::_TranslateProcessKey(KeyEvent keyEvent,
+                                                 WeaselSessionId ipc_id) {
+  RimeSessionId session_id = to_session_id(ipc_id);
+  TranslateState& tr = m_translate[ipc_id];
+  const int keycode = keyEvent.keycode;
+  if (!keycode)  // OnSetThreadFocus asks for the status only, not a key
+    return _RimeProcessKey(keyEvent, session_id);
+  if (keyEvent.mask & ibus::RELEASE_MASK) {
+    auto it = tr.eaten_keys.find(keycode);
+    if (it != tr.eaten_keys.end()) {
+      tr.eaten_keys.erase(it);
+      return TRUE;
+    }
+    return _RimeProcessKey(keyEvent, session_id);
+  }
+  // A and C: Rime decides; its commits are caught in _Respond
+  if (!_TranslateOwnMenu(ipc_id))
+    return _RimeProcessKey(keyEvent, session_id);
+
+  // B: the rules of SPEC 3.4, first match wins
+  if (tr.eaten_keys.size() > 32)  // key-ups we never got (lost focus etc.)
+    tr.eaten_keys.clear();
+  const auto eat = [&tr, keycode]() -> BOOL {
+    tr.eaten_keys.insert(keycode);
+    return TRUE;
+  };
+  const bool mods = (keyEvent.mask & kModifierMasks) != 0;
+  const bool shift = (keyEvent.mask & ibus::SHIFT_MASK) != 0;
+
+  // 1. our own keys
+  if (MatchesKey(keyEvent, m_lang_cycle_keycode, m_lang_cycle_mask)) {
+    _TranslateSubmit(ipc_id, true);
+    return eat();
+  }
+  if (!mods) {
+    switch (keycode) {
+      case ibus::Return:
+      case ibus::KP_Enter:
+        if (shift)
+          _TranslateCommit(ipc_id, 2);  // the original
+        else
+          _TranslateEnter(ipc_id, -1);
+        return eat();
+      case ibus::Escape:
+        _TranslateReset(ipc_id);
+        return eat();
+      case ibus::BackSpace: {
+        size_t n = 1;
+        if (tr.buffer.size() >= 2 && IS_LOW_SURROGATE(tr.buffer.back()) &&
+            IS_HIGH_SURROGATE(tr.buffer[tr.buffer.size() - 2]))
+          n = 2;
+        tr.buffer.erase(tr.buffer.size() - n);
+        if (tr.buffer.empty())
+          _TranslateReset(ipc_id);  // back to C, composing=0 ends it
+        else
+          _TranslateSubmit(ipc_id, false);
+        return eat();
+      }
+      case ibus::Tab:
+      case ibus::KP_Tab: {
+        translate_ime::Result r;
+        const bool ok =
+            m_translator->GetResult(ipc_id, tr.seq, r) && r.error.empty();
+        const int current = _TranslateSelected(tr, ok ? &r : nullptr);
+        tr.selected = (current + (shift ? 2 : 1)) % 3;
+        tr.pending_commit = false;
+        return eat();
+      }
+      case ibus::Select: {  // follows a mouse click on our menu
+        const int which = tr.mouse_select;
+        tr.mouse_select = -1;
+        if (which >= 0)
+          _TranslateEnter(ipc_id, which);
+        return eat();
+      }
+    }
+  }
+  // 2. bare modifiers and shortcuts go to Rime (Shift for ascii_mode, the
+  // translate_mode switch, the schema menu ...). Bare modifiers are never
+  // eaten, otherwise Rime would not see their key-ups.
+  if (IsModifierKey(keycode))
+    return _RimeProcessKey(keyEvent, session_id);
+  if (mods)
+    return _RimeProcessKey(keyEvent, session_id) ? TRUE : eat();
+  // 3. everything else: Rime first (pinyin starts composing, punctuation is
+  // committed into the buffer); what it ignores must not leak into the app
+  tr.pending_commit = false;
+  if (_RimeProcessKey(keyEvent, session_id))
+    return TRUE;
+  if (const wchar_t ch = PrintableChar(keycode))
+    _TranslateAppend(ipc_id, std::wstring(1, ch));
+  return eat();
+}
+
+void RimeWithWeaselHandler::_TranslateAppend(WeaselSessionId ipc_id,
+                                             const std::wstring& text) {
+  if (text.empty())
+    return;
+  m_translate[ipc_id].buffer += text;
+  _TranslateSubmit(ipc_id, false);
+}
+
+void RimeWithWeaselHandler::_TranslateSubmit(WeaselSessionId ipc_id,
+                                             bool cycle_lang) {
+  TranslateState& tr = m_translate[ipc_id];
+  ++tr.seq;
+  tr.pending_commit = false;
+  tr.pending_which = -1;
+  if (cycle_lang)
+    tr.cycling = true;
+  translate_ime::Request req;
+  req.seq = tr.seq;
+  req.text = tr.buffer;
+  req.cycle_lang = cycle_lang;
+  req.history.assign(tr.history.begin(), tr.history.end());
+  char app[256] = {0};
+  if (rime_api->get_property(to_session_id(ipc_id), "client_app", app,
+                             sizeof(app) - 1))
+    req.app = app;
+  m_translator->Submit(ipc_id, std::move(req));
+}
+
+void RimeWithWeaselHandler::_TranslateEnter(WeaselSessionId ipc_id,
+                                            int which) {
+  if (_TranslateCommit(ipc_id, which))
+    return;
+  TranslateState& tr = m_translate[ipc_id];
+  translate_ime::Result r;
+  if (m_translator->GetResult(ipc_id, tr.seq, r) && !r.error.empty())
+    _TranslateSubmit(ipc_id, false);  // it failed: Enter means retry
+  // not there yet: commit when it arrives (on the next key, SPEC 3.8)
+  tr.pending_commit = true;
+  tr.pending_which = which;
+}
+
+bool RimeWithWeaselHandler::_TranslateCommit(WeaselSessionId ipc_id,
+                                             int which) {
+  TranslateState& tr = m_translate[ipc_id];
+  if (tr.buffer.empty())
+    return false;
+  translate_ime::Result r;
+  const bool ok =
+      m_translator->GetResult(ipc_id, tr.seq, r) && r.error.empty();
+  // picked on purpose (Tab, hover, click) rather than the app's default
+  const bool chosen = which >= 0 || tr.selected >= 0;
+  if (which < 0)
+    which = _TranslateSelected(tr, ok ? &r : nullptr);
+  std::wstring text;
+  if (which == 2) {
+    text = tr.buffer;
+  } else if (ok) {
+    text = which == 0 ? r.formal : r.casual;
+    if (text.empty())
+      text = which == 0 ? r.casual : r.formal;
+  }
+  if (text.empty())
+    return false;
+  if (which != 2) {
+    tr.history.push_back(text);
+    while (tr.history.size() > 3)
+      tr.history.pop_front();
+    // M6: remember a deliberately chosen style as this app's default
+    if (chosen && which != tr.default_selected) {
+      tr.default_selected = which;
+      char app[256] = {0};
+      if (rime_api->get_property(to_session_id(ipc_id), "client_app", app,
+                                 sizeof(app) - 1))
+        m_translator->RememberStyle(app, which == 0 ? "formal" : "casual");
+    }
+  }
+  tr.commit += text;
+  _TranslateReset(ipc_id);
+  return true;
+}
+
+void RimeWithWeaselHandler::_TranslateReset(WeaselSessionId ipc_id) {
+  TranslateState& tr = m_translate[ipc_id];
+  tr.buffer.clear();
+  ++tr.seq;
+  tr.pending_commit = false;
+  tr.pending_which = -1;
+  tr.selected = -1;
+  tr.mouse_select = -1;
+  tr.cycling = false;
+  m_translator->Cancel(ipc_id);
+}
+
+int RimeWithWeaselHandler::_TranslateSelected(TranslateState& tr,
+                                              const translate_ime::Result* r) {
+  if (r)  // the agent says which style this app prefers
+    tr.default_selected = r->style == L"formal" ? 0 : 1;
+  return tr.selected >= 0 ? tr.selected : tr.default_selected;
+}
+
+std::wstring RimeWithWeaselHandler::_TranslateAux(WeaselSessionId ipc_id,
+                                                  bool rime_composing) {
+  TranslateState& tr = m_translate[ipc_id];
+  translate_ime::Result r;
+  const bool ready = m_translator->GetResult(ipc_id, tr.seq, r);
+  if (ready) {
+    tr.cycling = false;
+    if (!r.target_name.empty())
+      tr.target_name = r.target_name;
+  }
+  const std::wstring head =
+      tr.target_name.empty() ? std::wstring() : L"→ " + tr.target_name;
+  const auto join = [&head](const std::wstring& tail) {
+    return head.empty() ? tail : head + L" · " + tail;
+  };
+  // A front end without M4 polling (an app still running the old DLL) only
+  // refreshes on a key event (SPEC 3.8), so tell the user how to look again.
+  if (!ready) {
+    const bool polls = tr.refresh_capable;
+    if (tr.cycling)
+      return polls ? L"切换语言…" : L"切换语言…（按 Ctrl 刷新）";
+    if (tr.pending_commit)
+      return join(polls ? L"翻译中…（好了自动上屏）"
+                        : L"翻译中…（按 Ctrl 刷新，好了会上屏）");
+    return join(polls ? L"翻译中…" : L"翻译中…（按 Ctrl 刷新）");
+  }
+  if (!r.error.empty())
+    return L"失败：" + r.error + L"（Enter 重试，Shift+Enter 上屏原文）";
+  if (rime_composing) {  // hint: the translation of the buffer so far
+    std::wstring hint = _TranslateSelected(tr, &r) == 0 ? r.formal : r.casual;
+    if (hint.size() > 40)
+      hint = hint.substr(0, 40) + L"…";
+    return join(hint);
+  }
+  return join(r.warning.empty() ? L"Tab 切换 · Enter 上屏" : r.warning);
+}
+
+void RimeWithWeaselHandler::_TranslateMenu(WeaselSessionId ipc_id,
+                                           CandidateInfo& cinfo) {
+  TranslateState& tr = m_translate[ipc_id];
+  translate_ime::Result r;
+  const bool got = m_translator->GetResult(ipc_id, tr.seq, r);
+  const bool ok = got && r.error.empty();
+  const std::wstring waiting = got ? L"（失败）" : L"…";
+  const std::wstring items[3] = {ok ? r.formal : waiting,
+                                 ok ? r.casual : waiting, tr.buffer};
+  const std::wstring notes[3] = {ok ? r.back_formal : std::wstring(),
+                                 ok ? r.back_casual : std::wstring(),
+                                 std::wstring()};
+  const std::wstring labels[3] = {L"正式", L"口语", L"原文"};
+  cinfo.clear();
+  for (int i = 0; i < 3; ++i) {
+    cinfo.candies.push_back(Text(escape_string(items[i])));
+    cinfo.comments.push_back(Text(escape_string(notes[i])));
+    cinfo.labels.push_back(Text(escape_string(labels[i])));
+  }
+  cinfo.highlighted = _TranslateSelected(tr, ok ? &r : nullptr);
+  cinfo.currentPage = 0;
+  cinfo.totalPages = 1;
+  cinfo.is_last_page = true;
 }

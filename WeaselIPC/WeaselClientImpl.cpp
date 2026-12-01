@@ -142,6 +142,19 @@ void ClientImpl::TrayCommand(UINT menuId) {
   _SendMessage(WEASEL_IPC_TRAY_COMMAND, menuId, session_id);
 }
 
+// translate-ime (M4)
+bool ClientImpl::Refresh() {
+  if (!_Active())
+    return false;
+  return _SendMessage(WEASEL_IPC_REFRESH, 0, session_id) != 0;
+}
+
+void ClientImpl::SetPasswordField(bool password) {
+  if (!_Active())
+    return;
+  _SendMessage(WEASEL_IPC_SET_PASSWORD_FIELD, password ? 1 : 0, session_id);
+}
+
 void ClientImpl::StartSession() {
   if (_Active() && Echo())
     return;
@@ -186,6 +199,8 @@ bool ClientImpl::_WriteClientInfo() {
   channel << L"action=session\n";
   channel << L"session.client_app=" << app_name.c_str() << L"\n";
   channel << L"session.client_type=" << (is_ime ? L"ime" : L"tsf") << L"\n";
+  // translate-ime (M4): this front end polls with WEASEL_IPC_REFRESH
+  channel << L"session.translate_refresh=1\n";
   channel << L".\n";
   return true;
 }
@@ -282,4 +297,12 @@ bool Client::Echo() {
 
 bool Client::GetResponseData(ResponseHandler handler) {
   return m_pImpl->GetResponseData(handler);
+}
+
+bool Client::Refresh() {
+  return m_pImpl->Refresh();
+}
+
+void Client::SetPasswordField(bool password) {
+  m_pImpl->SetPasswordField(password);
 }

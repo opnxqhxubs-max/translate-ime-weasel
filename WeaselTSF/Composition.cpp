@@ -390,13 +390,18 @@ BOOL WeaselTSF::_InsertText(com_ptr<ITfContext> pContext,
 }
 
 void WeaselTSF::_UpdateComposition(com_ptr<ITfContext> pContext) {
-  HRESULT hr;
+  HRESULT hr = E_FAIL;
 
   _pEditSessionContext = pContext;
 
+  // translate-ime (M4): until DoEditSession reads the reply just received,
+  // a refresh must not ask the server again (that would overwrite it)
+  _responseUnread = true;
   _pEditSessionContext->RequestEditSession(
       _tfClientId, this, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, &hr);
   _async_edit = !!(hr == TF_S_ASYNC);
+  if (!_async_edit)
+    _responseUnread = false;  // already applied, or it never will be
 }
 
 /* Composition State */
