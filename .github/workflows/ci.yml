@@ -1,4 +1,4 @@
-name: CI
+name: CI (translate-ime)
 
 on:
   push:
@@ -41,7 +41,7 @@ jobs:
       SDKVER: 10.0.19041.0
     strategy:
       matrix:
-        variant: [msbuild, xmake]
+        variant: [msbuild]
     steps:
       - name: Checkout last commit
         uses: actions/checkout@v4
@@ -150,12 +150,14 @@ jobs:
         shell: powershell
         run: .\test\TestWeaselLanguageProfile.ps1
 
+      # translate-ime: upstream's upgrade test covers migrating old Weasel .ime installs,
+      # which does not apply to this fork.
       - name: Test upgrade language settings
-        if: matrix.variant == 'msbuild'
+        if: false
         shell: powershell
         timeout-minutes: 5
         run: |
-          $installer = Get-Item .\output\archives\weasel*-installer.exe
+          $installer = Get-Item .\output\archives\translate-ime*-installer.exe
           .\test\TestWeaselUpgrade.ps1 -Installer $installer.FullName
 
       - name: Compress Debug Symbols
@@ -169,10 +171,10 @@ jobs:
         if: matrix.variant == 'msbuild'
         uses: actions/upload-artifact@v4
         with:
-          name: weasel-artifact-${{ env.git_ref_name }}
+          name: translate-ime-artifact-${{ env.git_ref_name }}
           if-no-files-found: error
           path: |
-            .\output\archives\weasel*.exe
+            .\output\archives\translate-ime*.exe
             .\output\archives\debug_symbols.7z
 
       # Release-only steps (run on tags or master)
@@ -190,7 +192,7 @@ jobs:
           prerelease: true
           title: "Nightly Build"
           files: |
-            ./output/archives/weasel*.exe
+            ./output/archives/translate-ime*.exe
             ./output/archives/debug_symbols.7z
 
       - name: Release (stable)
@@ -199,6 +201,6 @@ jobs:
         with:
           draft: true
           files: |
-            ./output/archives/weasel*.exe
+            ./output/archives/translate-ime*.exe
             ./output/archives/debug_symbols.7z
           body_path: ${{ github.workspace }}/RELEASE_CHANGELOG.md
