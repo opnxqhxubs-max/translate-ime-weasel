@@ -261,5 +261,5 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   bool _refreshQueued = false;   // a refresh edit session is waiting to run
   bool _responseUnread = false;  // a key's reply waits for its edit session
   bool _passwordField = false;
-  bool _passwordDirty = false;   // tell the server before the next key
+  bool _passwordDirty = false;  // tell the server before the next key
 };

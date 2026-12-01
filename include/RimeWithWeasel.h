@@ -57,7 +57,7 @@ struct TranslateState {
   std::wstring target_name;     // last known target language name
   std::set<int> eaten_keys;     // key-downs we ate; eat their key-ups too
   std::deque<std::wstring> history;  // last committed translations
-  bool password_field = false;   // M4: focus is in a password field
+  bool password_field = false;       // M4: focus is in a password field
   bool refresh_capable = false;  // M4: the front end polls (WEASEL_IPC_REFRESH)
 };
 typedef std::map<DWORD, TranslateState> TranslateStateMap;

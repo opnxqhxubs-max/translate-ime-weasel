@@ -1,4 +1,4 @@
-﻿; weasel installation script
+﻿; translate-ime installation script (a fork of Weasel)
 !include FileFunc.nsh
 !include LogicLib.nsh
 !include MUI2.nsh
@@ -18,21 +18,21 @@ Unicode true
 !define WEASEL_BUILD 0
 !endif
 
-!define WEASEL_ROOT $INSTDIR\weasel-${WEASEL_VERSION}
-!define REG_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Weasel"
+!define WEASEL_ROOT $INSTDIR\translate-ime-${WEASEL_VERSION}
+!define REG_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\TranslateIME"
 
 ; The name of the installer
-Name "小狼毫 ${WEASEL_VERSION}"
+Name "翻译输入法 ${WEASEL_VERSION}"
 
 ; The file to write
-OutFile "archives\weasel-${PRODUCT_VERSION}-installer.exe"
+OutFile "archives\translate-ime-${PRODUCT_VERSION}-installer.exe"
 
 VIProductVersion "${WEASEL_VERSION}.${WEASEL_BUILD}"
-VIAddVersionKey /LANG=2052 "ProductName" "小狼毫"
+VIAddVersionKey /LANG=2052 "ProductName" "翻译输入法"
 VIAddVersionKey /LANG=2052 "Comments" "Powered by RIME | 中州韻輸入法引擎"
 VIAddVersionKey /LANG=2052 "CompanyName" "式恕堂"
-VIAddVersionKey /LANG=2052 "LegalCopyright" "Copyleft RIME Developers"
-VIAddVersionKey /LANG=2052 "FileDescription" "小狼毫輸入法"
+VIAddVersionKey /LANG=2052 "LegalCopyright" "Copyleft RIME Developers, translate-ime contributors"
+VIAddVersionKey /LANG=2052 "FileDescription" "翻译输入法"
 VIAddVersionKey /LANG=2052 "FileVersion" "${WEASEL_VERSION}"
 
 !define MUI_ICON ..\resource\weasel.ico
@@ -60,53 +60,53 @@ RequestExecutionLevel admin
 ; Languages
 
 !insertmacro MUI_LANGUAGE "TradChinese"
-LangString DISPLAYNAME ${LANG_TRADCHINESE} "小狼毫輸入法"
-LangString LNKFORMANUAL ${LANG_TRADCHINESE} "【小狼毫】說明書"
-LangString LNKFORSETTING ${LANG_TRADCHINESE} "【小狼毫】輸入法設定"
-LangString LNKFORDICT ${LANG_TRADCHINESE} "【小狼毫】用戶詞典管理"
-LangString LNKFORSYNC ${LANG_TRADCHINESE} "【小狼毫】用戶資料同步"
-LangString LNKFORDEPLOY ${LANG_TRADCHINESE} "【小狼毫】重新部署"
-LangString LNKFORSERVER ${LANG_TRADCHINESE} "小狼毫算法服務"
-LangString LNKFORUSERFOLDER ${LANG_TRADCHINESE} "【小狼毫】用戶文件夾"
-LangString LNKFORAPPFOLDER ${LANG_TRADCHINESE} "【小狼毫】程序文件夾"
-LangString LNKFORUPDATER ${LANG_TRADCHINESE} "【小狼毫】檢查新版本"
-LangString LNKFORSETUP ${LANG_TRADCHINESE} "【小狼毫】安裝選項"
-LangString LNKFORUNINSTALL ${LANG_TRADCHINESE} "卸載小狼毫"
-LangString CONFIRMATION ${LANG_TRADCHINESE} "安裝前，請先卸載舊版本的小狼毫。$\n$\n按下「確定」移除舊版本，按下「取消」放棄本次安裝。"
+LangString DISPLAYNAME ${LANG_TRADCHINESE} "翻譯輸入法"
+LangString LNKFORMANUAL ${LANG_TRADCHINESE} "【翻譯輸入法】說明書"
+LangString LNKFORSETTING ${LANG_TRADCHINESE} "【翻譯輸入法】輸入法設定"
+LangString LNKFORDICT ${LANG_TRADCHINESE} "【翻譯輸入法】用戶詞典管理"
+LangString LNKFORSYNC ${LANG_TRADCHINESE} "【翻譯輸入法】用戶資料同步"
+LangString LNKFORDEPLOY ${LANG_TRADCHINESE} "【翻譯輸入法】重新部署"
+LangString LNKFORSERVER ${LANG_TRADCHINESE} "翻譯輸入法算法服務"
+LangString LNKFORUSERFOLDER ${LANG_TRADCHINESE} "【翻譯輸入法】用戶文件夾"
+LangString LNKFORAPPFOLDER ${LANG_TRADCHINESE} "【翻譯輸入法】程序文件夾"
+LangString LNKFORUPDATER ${LANG_TRADCHINESE} "【翻譯輸入法】檢查新版本"
+LangString LNKFORSETUP ${LANG_TRADCHINESE} "【翻譯輸入法】安裝選項"
+LangString LNKFORUNINSTALL ${LANG_TRADCHINESE} "卸載翻譯輸入法"
+LangString CONFIRMATION ${LANG_TRADCHINESE} "安裝前，請先卸載舊版本的翻譯輸入法。$\n$\n按下「確定」移除舊版本，按下「取消」放棄本次安裝。"
 LangString SYSTEMVERSIONNOTOK ${LANG_TRADCHINESE} "您的系统不被支持，最低系統要求:Windows 8.1!"
 LangString AUTOCHKUPDATE ${LANG_TRADCHINESE} "自動檢查版本更新？"
 
 !insertmacro MUI_LANGUAGE "SimpChinese"
-LangString DISPLAYNAME ${LANG_SIMPCHINESE} "小狼毫输入法"
-LangString LNKFORMANUAL ${LANG_SIMPCHINESE} "【小狼毫】说明书"
-LangString LNKFORSETTING ${LANG_SIMPCHINESE} "【小狼毫】输入法设定"
-LangString LNKFORDICT ${LANG_SIMPCHINESE} "【小狼毫】用户词典管理"
-LangString LNKFORSYNC ${LANG_SIMPCHINESE} "【小狼毫】用户资料同步"
-LangString LNKFORDEPLOY ${LANG_SIMPCHINESE} "【小狼毫】重新部署"
-LangString LNKFORSERVER ${LANG_SIMPCHINESE} "小狼毫算法服务"
-LangString LNKFORUSERFOLDER ${LANG_SIMPCHINESE} "【小狼毫】用户文件夹"
-LangString LNKFORAPPFOLDER ${LANG_SIMPCHINESE} "【小狼毫】程序文件夹"
-LangString LNKFORUPDATER ${LANG_SIMPCHINESE} "【小狼毫】检查新版本"
-LangString LNKFORSETUP ${LANG_SIMPCHINESE} "【小狼毫】安装选项"
-LangString LNKFORUNINSTALL ${LANG_SIMPCHINESE} "卸载小狼毫"
-LangString CONFIRMATION ${LANG_SIMPCHINESE} '安装前，请先卸载旧版本的小狼毫。$\n$\n点击 "确定" 移除旧版本，或点击 "取消" 放弃本次安装。'
+LangString DISPLAYNAME ${LANG_SIMPCHINESE} "翻译输入法"
+LangString LNKFORMANUAL ${LANG_SIMPCHINESE} "【翻译输入法】说明书"
+LangString LNKFORSETTING ${LANG_SIMPCHINESE} "【翻译输入法】输入法设定"
+LangString LNKFORDICT ${LANG_SIMPCHINESE} "【翻译输入法】用户词典管理"
+LangString LNKFORSYNC ${LANG_SIMPCHINESE} "【翻译输入法】用户资料同步"
+LangString LNKFORDEPLOY ${LANG_SIMPCHINESE} "【翻译输入法】重新部署"
+LangString LNKFORSERVER ${LANG_SIMPCHINESE} "翻译输入法算法服务"
+LangString LNKFORUSERFOLDER ${LANG_SIMPCHINESE} "【翻译输入法】用户文件夹"
+LangString LNKFORAPPFOLDER ${LANG_SIMPCHINESE} "【翻译输入法】程序文件夹"
+LangString LNKFORUPDATER ${LANG_SIMPCHINESE} "【翻译输入法】检查新版本"
+LangString LNKFORSETUP ${LANG_SIMPCHINESE} "【翻译输入法】安装选项"
+LangString LNKFORUNINSTALL ${LANG_SIMPCHINESE} "卸载翻译输入法"
+LangString CONFIRMATION ${LANG_SIMPCHINESE} '安装前，请先卸载旧版本的翻译输入法。$\n$\n点击 "确定" 移除旧版本，或点击 "取消" 放弃本次安装。'
 LangString SYSTEMVERSIONNOTOK ${LANG_SIMPCHINESE} "您的系統不被支持，最低系统要求:Windows 8.1!"
 LangString AUTOCHKUPDATE ${LANG_SIMPCHINESE} "自动检查版本更新？"
 
 !insertmacro MUI_LANGUAGE "English"
-LangString DISPLAYNAME ${LANG_ENGLISH} "Weasel"
-LangString LNKFORMANUAL ${LANG_ENGLISH} "Weasel Manual"
-LangString LNKFORSETTING ${LANG_ENGLISH} "Weasel Settings"
-LangString LNKFORDICT ${LANG_ENGLISH} "Weasel Dictionary Manager"
-LangString LNKFORSYNC ${LANG_ENGLISH} "Weasel Sync User Profile"
-LangString LNKFORDEPLOY ${LANG_ENGLISH} "Weasel Deploy"
-LangString LNKFORSERVER ${LANG_ENGLISH} "Weasel Server"
-LangString LNKFORUSERFOLDER ${LANG_ENGLISH} "Weasel User Folder"
-LangString LNKFORAPPFOLDER ${LANG_ENGLISH} "Weasel App Folder"
-LangString LNKFORUPDATER ${LANG_ENGLISH} "Weasel Check for Updates"
-LangString LNKFORSETUP ${LANG_ENGLISH} "Weasel Installation Preference"
-LangString LNKFORUNINSTALL ${LANG_ENGLISH} "Uninstall Weasel"
-LangString CONFIRMATION ${LANG_ENGLISH} "Before installation, please uninstall the old version of Weasel.$\n$\nPress 'OK' to remove the old version, or 'Cancel' to abort installation."
+LangString DISPLAYNAME ${LANG_ENGLISH} "Translate IME"
+LangString LNKFORMANUAL ${LANG_ENGLISH} "Translate IME Manual"
+LangString LNKFORSETTING ${LANG_ENGLISH} "Translate IME Settings"
+LangString LNKFORDICT ${LANG_ENGLISH} "Translate IME Dictionary Manager"
+LangString LNKFORSYNC ${LANG_ENGLISH} "Translate IME Sync User Profile"
+LangString LNKFORDEPLOY ${LANG_ENGLISH} "Translate IME Deploy"
+LangString LNKFORSERVER ${LANG_ENGLISH} "Translate IME Server"
+LangString LNKFORUSERFOLDER ${LANG_ENGLISH} "Translate IME User Folder"
+LangString LNKFORAPPFOLDER ${LANG_ENGLISH} "Translate IME App Folder"
+LangString LNKFORUPDATER ${LANG_ENGLISH} "Translate IME Check for Updates"
+LangString LNKFORSETUP ${LANG_ENGLISH} "Translate IME Installation Preference"
+LangString LNKFORUNINSTALL ${LANG_ENGLISH} "Uninstall Translate IME"
+LangString CONFIRMATION ${LANG_ENGLISH} "Before installation, please uninstall the old version of Translate IME.$\n$\nPress 'OK' to remove the old version, or 'Cancel' to abort installation."
 LangString SYSTEMVERSIONNOTOK ${LANG_ENGLISH} "Your system not supported, minimium system required: Windows 8.1!"
 LangString AUTOCHKUPDATE ${LANG_ENGLISH} "Automatically check for updates?"
 
@@ -121,29 +121,29 @@ toquit:
     Quit
   ${EndIf}
 
-  ReadRegStr $R0 HKLM "Software\Rime\Weasel" "InstallDir"
+  ReadRegStr $R0 HKLM "Software\TranslateIME" "InstallDir"
   StrCmp $R0 "" 0 skip
   ; The default installation directory
   ; install x64 build for NativeARM64_WINDOWS11 and NativeAMD64_WINDOWS11
   ${If} ${AtLeastWin11} ; Windows 11 and above
     ${If} ${IsNativeARM64}
-      StrCpy $INSTDIR "$PROGRAMFILES64\Rime"
+      StrCpy $INSTDIR "$PROGRAMFILES64\TranslateIME"
     ${ElseIf} ${IsNativeAMD64}
-      StrCpy $INSTDIR "$PROGRAMFILES64\Rime"
+      StrCpy $INSTDIR "$PROGRAMFILES64\TranslateIME"
     ${Else}
-      StrCpy $INSTDIR "$PROGRAMFILES\Rime"
+      StrCpy $INSTDIR "$PROGRAMFILES\TranslateIME"
     ${Endif}
   ; install x64 build for NativeAMD64_BELLOW_WINDOWS11
   ${Else} ; Windows 10 or bellow
     ${If} ${IsNativeAMD64}
-      StrCpy $INSTDIR "$PROGRAMFILES64\Rime"
+      StrCpy $INSTDIR "$PROGRAMFILES64\TranslateIME"
     ${Else}
-      StrCpy $INSTDIR "$PROGRAMFILES\Rime"
+      StrCpy $INSTDIR "$PROGRAMFILES\TranslateIME"
     ${Endif}
   ${Endif}
 skip:
   ReadRegStr $R0 HKLM \
-  "Software\Microsoft\Windows\CurrentVersion\Uninstall\Weasel" \
+  "Software\Microsoft\Windows\CurrentVersion\Uninstall\TranslateIME" \
   "UninstallString"
   StrCmp $R0 "" done
 
@@ -154,25 +154,25 @@ skip:
 
 uninst:
   ; Backup data directory from previous installation, user files may exist
-  ReadRegStr $R1 HKLM SOFTWARE\Rime\Weasel "WeaselRoot"
+  ReadRegStr $R1 HKLM SOFTWARE\TranslateIME "WeaselRoot"
   StrCmp $R1 "" call_uninstaller
   IfFileExists $R1\data\*.* 0 call_uninstaller
-  CreateDirectory $TEMP\weasel-backup
-  CopyFiles $R1\data\*.* $TEMP\weasel-backup
+  CreateDirectory $TEMP\translateime-backup
+  CopyFiles $R1\data\*.* $TEMP\translateime-backup
 
 call_uninstaller:
   ExecWait '"$R1\WeaselServer.exe" /quit'
   ; Keep TSF profiles during upgrades so Windows does not add a default IME.
   ; Remove registry keys
-  DeleteRegKey HKLM SOFTWARE\Rime
-  DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Weasel"
+  DeleteRegKey HKLM SOFTWARE\TranslateIME
+  DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\TranslateIME"
   ; don't redirect on 64 bit system for auto run setting
   ${If} ${IsNativeARM64}
     SetRegView 64
   ${ElseIf} ${IsNativeAMD64}
     SetRegView 64
   ${Endif}
-  DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "WeaselServer"
+  DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "TranslateIMEServer"
   ; recover back to 32bit view
   SetRegView 32
   ; Remove files and uninstaller
@@ -194,17 +194,17 @@ FunctionEnd
 
 ; Registry key to check for directory (so if you install again, it will
 ; overwrite the old one automatically)
-InstallDirRegKey HKLM "Software\Rime\Weasel" "InstallDir"
+InstallDirRegKey HKLM "Software\TranslateIME" "InstallDir"
 
 ; The stuff to install
-Section "Weasel"
+Section "TranslateIME"
 
   SectionIn RO
 
   ; Write the new installation path into the registry
   ; redirect on 64 bit system
   ; HKLM SOFTWARE\WOW6432Node\Rime\Weasel "InstallDir" "$INSTDIR"
-  WriteRegStr HKLM SOFTWARE\Rime\Weasel "InstallDir" "$INSTDIR"
+  WriteRegStr HKLM SOFTWARE\TranslateIME "InstallDir" "$INSTDIR"
 
   ; Reset INSTDIR for the new version
   StrCpy $INSTDIR "${WEASEL_ROOT}"
@@ -219,10 +219,10 @@ Section "Weasel"
   ; Set output path to the installation directory.
   SetOutPath $INSTDIR
 
-  IfFileExists $TEMP\weasel-backup\*.* 0 program_files
+  IfFileExists $TEMP\translateime-backup\*.* 0 program_files
   CreateDirectory $INSTDIR\data
-  CopyFiles $TEMP\weasel-backup\*.* $INSTDIR\data
-  RMDir /r $TEMP\weasel-backup
+  CopyFiles $TEMP\translateime-backup\*.* $INSTDIR\data
+  RMDir /r $TEMP\translateime-backup
 
 program_files:
   File "LICENSE.txt"
@@ -311,7 +311,7 @@ program_files:
   WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayIcon" '"$INSTDIR\WeaselServer.exe"'
   WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayVersion" "${WEASEL_VERSION}.${WEASEL_BUILD}"
   WriteRegStr HKLM "${REG_UNINST_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
-  WriteRegStr HKLM "${REG_UNINST_KEY}" "Publisher" "式恕堂"
+  WriteRegStr HKLM "${REG_UNINST_KEY}" "Publisher" "translate-ime"
   WriteRegStr HKLM "${REG_UNINST_KEY}" "URLInfoAbout" "https://rime.im/"
   WriteRegStr HKLM "${REG_UNINST_KEY}" "HelpLink" "https://rime.im/docs/"
   WriteRegDWORD HKLM "${REG_UNINST_KEY}" "NoModify" 1
@@ -334,7 +334,7 @@ program_files:
     SetRegView 64
   ${Endif}
   ; Write autorun key
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "WeaselServer" "$INSTDIR\WeaselServer.exe"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "TranslateIMEServer" "$INSTDIR\WeaselServer.exe"
   ; Start WeaselServer
   Exec "$INSTDIR\WeaselServer.exe"
 
@@ -342,10 +342,10 @@ program_files:
   IfSilent DisableAutoCheckUpdate
   MessageBox MB_YESNO|MB_ICONINFORMATION "$(AUTOCHKUPDATE)" IDYES EnableAutoCheckUpdate
   DisableAutoCheckUpdate:
-  WriteRegStr HKCU "Software\Rime\Weasel\Updates" "CheckForUpdates" "0"
+  WriteRegStr HKCU "Software\TranslateIME\Updates" "CheckForUpdates" "0"
   GoTo end
   EnableAutoCheckUpdate:
-  WriteRegStr HKCU "Software\Rime\Weasel\Updates" "CheckForUpdates" "1"
+  WriteRegStr HKCU "Software\TranslateIME\Updates" "CheckForUpdates" "1"
   end:
 
   ; Prompt reboot
@@ -383,15 +383,15 @@ Section "Uninstall"
   ExecWait '"$INSTDIR\WeaselSetup.exe" /u'
 
   ; Remove registry keys
-  DeleteRegKey HKLM SOFTWARE\Rime
-  DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Weasel"
+  DeleteRegKey HKLM SOFTWARE\TranslateIME
+  DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\TranslateIME"
   ; don't redirect on 64 bit system for auto run setting
   ${If} ${IsNativeARM64}
     SetRegView 64
   ${ElseIf} ${IsNativeAMD64}
     SetRegView 64
   ${Endif}
-  DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "WeaselServer"
+  DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "TranslateIMEServer"
 
   ; Remove files and uninstaller
   SetOutPath $TEMP

@@ -120,11 +120,10 @@ class CInputScopeEditSession : public CEditSession {
 };
 
 // GUID_PROP_INPUTSCOPE (InputScope.h only declares it)
-const GUID kPropInputScope = {
-    0x1713dd5a,
-    0x68e7,
-    0x4a5b,
-    {0x9a, 0xf6, 0x59, 0x2a, 0x59, 0x5c, 0x77, 0x8d}};
+const GUID kPropInputScope = {0x1713dd5a,
+                              0x68e7,
+                              0x4a5b,
+                              {0x9a, 0xf6, 0x59, 0x2a, 0x59, 0x5c, 0x77, 0x8d}};
 
 }  // namespace
 
@@ -205,8 +204,7 @@ void WeaselTSF::_CheckInputScope() {
     return;
   }
   com_ptr<CInputScopeEditSession> pEditSession;
-  pEditSession.Attach(
-      new CInputScopeEditSession(this, _pTextEditSinkContext));
+  pEditSession.Attach(new CInputScopeEditSession(this, _pTextEditSinkContext));
   HRESULT hrSession;
   _pTextEditSinkContext->RequestEditSession(
       _tfClientId, pEditSession, TF_ES_ASYNCDONTCARE | TF_ES_READ, &hrSession);
@@ -230,8 +228,7 @@ void WeaselTSF::_UpdatePasswordField(TfEditCookie ec,
           pInputScope != nullptr) {
         InputScope* scopes = NULL;
         UINT count = 0;
-        if (SUCCEEDED(pInputScope->GetInputScopes(&scopes, &count)) &&
-            scopes) {
+        if (SUCCEEDED(pInputScope->GetInputScopes(&scopes, &count)) && scopes) {
           for (UINT i = 0; i < count; ++i) {
             // IS_PASSWORD, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN,
             // IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET

@@ -76,9 +76,7 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
                                           DWORD lParam);
   DWORD OnChangePage(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
   DWORD OnRefresh(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
-  DWORD OnSetPasswordField(WEASEL_IPC_COMMAND uMsg,
-                           DWORD wParam,
-                           DWORD lParam);
+  DWORD OnSetPasswordField(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
 
  public:
   ServerImpl();

@@ -89,9 +89,9 @@ std::wstring DescribeError(DWORD code, int port) {
 }  // namespace
 
 Worker::Worker() {
-  session_ = WinHttpOpen(L"translate-ime/WeaselServer",
-                         WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME,
-                         WINHTTP_NO_PROXY_BYPASS, 0);
+  session_ =
+      WinHttpOpen(L"translate-ime/WeaselServer", WINHTTP_ACCESS_TYPE_NO_PROXY,
+                  WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   thread_ = std::thread([this] { Run(); });
 }
 
@@ -202,7 +202,8 @@ void Worker::Run() {
     const unsigned long session = it->first;
     const uint64_t gen = it->second.gen;
     // debounce: wait until the text stops changing for a while
-    const auto deadline = clock::now() + std::chrono::milliseconds(debounce_ms_);
+    const auto deadline =
+        clock::now() + std::chrono::milliseconds(debounce_ms_);
     const bool changed = cv_.wait_until(lock, deadline, [&] {
       auto s = slots_.find(session);
       return stop_ || s == slots_.end() || s->second.gen != gen;
@@ -270,8 +271,8 @@ Result Worker::Translate(const Request& req) {
     return result;
   }
   if (!ParseJson(response, tree)) {
-    result.error = L"翻译服务返回的不是 JSON（HTTP " + std::to_wstring(status) +
-                   L"）";
+    result.error =
+        L"翻译服务返回的不是 JSON（HTTP " + std::to_wstring(status) + L"）";
     return result;
   }
   result.formal = Field(tree, "formal");
@@ -344,10 +345,9 @@ bool Worker::Post(const wchar_t* path,
             WinHttpReceiveResponse(request, NULL);
   if (ok) {
     DWORD code = 0, size = sizeof(code);
-    WinHttpQueryHeaders(request,
-                        WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                        WINHTTP_HEADER_NAME_BY_INDEX, &code, &size,
-                        WINHTTP_NO_HEADER_INDEX);
+    WinHttpQueryHeaders(
+        request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+        WINHTTP_HEADER_NAME_BY_INDEX, &code, &size, WINHTTP_NO_HEADER_INDEX);
     status = code;
     for (;;) {
       DWORD available = 0;

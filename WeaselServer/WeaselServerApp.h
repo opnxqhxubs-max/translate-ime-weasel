@@ -37,18 +37,9 @@ class WeaselServerApp {
   }
 
   static bool check_update() {
-    // when checked manually, show testing versions too
-    std::string feed_url = GetCustomResource("ManualUpdateFeedURL", "APPCAST");
-    std::wstring channel{};
-    auto ret = RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Rime\\Weasel",
-                                 L"UpdateChannel", channel);
-    if (!ret && channel == L"testing") {
-      feed_url = GetCustomResource("TestingManualUpdateFeedURL", "APPCAST");
-    }
-    if (!feed_url.empty()) {
-      win_sparkle_set_appcast_url(feed_url.c_str());
-    }
-    win_sparkle_check_update_with_ui();
+    // translate-ime: no auto-update; new versions are on the project page.
+    MessageBoxW(NULL, L"translate-ime 不自动更新，请到项目主页下载新版本。",
+                get_weasel_ime_name().c_str(), MB_ICONINFORMATION | MB_OK);
     return true;
   }
 
