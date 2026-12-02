@@ -110,9 +110,10 @@ static int CustomInstall(bool installing) {
       return 1;
 
   if (user_dir.empty()) {
-    // default user dir %APPDATA%\Rime
+    // default user dir %APPDATA%\TranslateIME
     WCHAR _path[MAX_PATH] = {0};
-    ExpandEnvironmentStringsW(L"%APPDATA%\\Rime", _path, _countof(_path));
+    ExpandEnvironmentStringsW(L"%APPDATA%\\TranslateIME", _path,
+                              _countof(_path));
     user_dir = std::wstring(_path);
   }
   ret = SetRegKeyValue(HKEY_CURRENT_USER, KEY, L"RimeUserDir", user_dir.c_str(),

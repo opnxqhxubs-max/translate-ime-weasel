@@ -102,7 +102,7 @@ try {
   $otherLayoutPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\E0FD0804'
   $preloadPath = 'HKCU:\Keyboard Layout\Preload'
   $substitutesPath = 'HKCU:\Keyboard Layout\Substitutes'
-  $files = @("$env:WINDIR\System32\weasel.ime", "$env:WINDIR\SysWOW64\weasel.ime")
+  $files = @("$env:WINDIR\System32\translateime.ime", "$env:WINDIR\SysWOW64\translateime.ime")
   foreach ($action in @('upgrade', 'uninstall')) {
     $createdPaths = @()
     $createdValues = @()
@@ -114,7 +114,7 @@ try {
       }
       New-Item -Path $layoutPath -Force | Out-Null
       $createdPaths += $layoutPath
-      New-ItemProperty -LiteralPath $layoutPath -Name 'Ime File' -Value 'weasel.ime' | Out-Null
+      New-ItemProperty -LiteralPath $layoutPath -Name 'Ime File' -Value 'translateime.ime' | Out-Null
       New-Item -Path $otherLayoutPath -Force | Out-Null
       $createdPaths += $otherLayoutPath
       New-ItemProperty -LiteralPath $otherLayoutPath -Name 'Ime File' -Value 'other.ime' | Out-Null
