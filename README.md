@@ -1,117 +1,62 @@
-﻿【小狼毫】輸入法
-================
+﻿# translate-ime-weasel（翻译输入法 — Windows 输入法端）
 
-基於 中州韻輸入法引擎／Rime Input Method Engine 等開源技術
+[![Release](https://img.shields.io/github/v/release/opnxqhxubs-max/translate-ime-weasel)](https://github.com/opnxqhxubs-max/translate-ime-weasel/releases/latest)
+[![CI](https://github.com/opnxqhxubs-max/translate-ime-weasel/actions/workflows/ci.yml/badge.svg)](https://github.com/opnxqhxubs-max/translate-ime-weasel/actions/workflows/ci.yml)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE.txt)
 
-式恕堂 版權所無
+本仓库是 **[translate-ime（翻译输入法）](https://github.com/opnxqhxubs-max/translate-ime)** 的 Windows 输入法组件（TSF 前端 + Rime 服务端 + NSIS 安装包），基于 [小狼毫（rime/weasel）](https://github.com/rime/weasel)（上游 `0.17.4`）以 GPL-3.0 协议 fork 改造。
 
-[![Download](https://img.shields.io/github/v/release/rime/weasel)](https://github.com/rime/weasel/releases/latest)
-[![Build status](https://github.com/rime/weasel/actions/workflows/commit-ci.yml/badge.svg)](https://github.com/rime/weasel/actions/workflows/commit-ci.yml)
-[![GitHub Tag](https://img.shields.io/github/tag/rime/weasel.svg)](https://github.com/rime/weasel)
+> **新手请直接前往主仓库**：完整安装教程（3 分钟极速上手）、本地翻译服务 `TranslatorAgent` 下载、模型配置、雾凇拼音与卸载说明全部维护在主仓库 **[opnxqhxubs-max/translate-ime](https://github.com/opnxqhxubs-max/translate-ime)**。
 
-授權條款：GPLv3
+---
 
-項目主頁：https://rime.im
+## 快速下载
 
-您可能還需要 RIME 用於其他操作系統的發行版：
+- **输入法安装包**：前往本仓库 [Releases](https://github.com/opnxqhxubs-max/translate-ime-weasel/releases/latest) 下载 `translate-ime-*-installer.exe`。
+- **配套翻译服务（必装）**：前往主仓库 [translate-ime Releases](https://github.com/opnxqhxubs-max/translate-ime/releases/latest) 下载 `TranslatorAgent-*-win-x64.zip`。
 
-  * ibus-rime、fcitx5-rime 或 fcitx-rime 用於 Linux
-  * 【鼠鬚管】用於 macOS （64位）
+---
 
-安裝輸入法
-----------
+## 相比上游小狼毫的主要改动（`translate-ime` 分支）
 
-本品適用於 Windows 8.1 ~ Windows 11
+1. **翻译模式与候选菜单（`RimeWithWeasel`）**：
+   - 新增每个输入会话独立的中文翻译缓冲、`Ctrl+Shift+6` 翻译开关、后台异步 WinHTTP 翻译客户端（携带本机 `auth.token` 鉴权）、以及「正式 / 口语 / 原文」与中文回译候选菜单。
+2. **TSF 自动刷新与密码框保护（`WeaselTSF` / `WeaselIPC`）**：
+   - 新增 `WEASEL_IPC_REFRESH` 异步轮询刷新机制与刷新代数防串包；通过 `GUID_PROP_INPUTSCOPE` 检测密码框并发送 `WEASEL_IPC_SET_PASSWORD_FIELD` 暂停翻译与清空缓冲。
+3. **与正版小狼毫完全隔离共存**：
+   - 独立的 TSF CLSID / GUID、系统 DLL（`translateime.dll`）、服务端进程（`TranslateIMEServer.exe`）、注册表（`Software\TranslateIME`）、命名管道（`TranslateIMENamedPipe`）、互斥量、服务名、日志目录（`%TEMP%\rime.translateime`）和默认用户目录（`%APPDATA%\TranslateIME`）。
+   - 已移除 WinSparkle 自动更新（避免误将本输入法「更新」回正版小狼毫）。
+4. **安全加固**：
+   - 命名管道 ACL 收紧为当前用户 SID 与 AppContainer 权限，按客户端 PID 绑定会话归属，并禁止沙盒/AppContainer 进程执行关服与维护指令；高权限宿主进程中不自动提权拉起服务端。
 
-初次安裝時，安裝程序將顯示「安裝選項」對話框。
+---
 
-若要將【小狼毫】註冊到繁體中文（臺灣）鍵盤佈局，請在「輸入語言」欄選擇「中文（臺灣）」，再點擊「安裝」按鈕。
+## 从源码构建
 
-安裝完成後，仍可由開始菜單打開「安裝選項」更改輸入語言。
+完整构建依赖见 [INSTALL.md](INSTALL.md)（Visual Studio 2022 + MSVC v143 / ATL / MFC、Boost 1.84、librime、NSIS 3.11）：
 
-使用輸入法
-----------
+```bat
+install_boost.bat
+build.bat boost arm64
+pwsh -File get-rime.ps1 -use dev
+build.bat data
+build.bat arm64 installer
+```
 
-選取輸入法指示器菜單裏的【中】字樣圖標，開始用小狼毫寫字。
+安装包生成在 `output\archives\translate-ime-*-installer.exe`。如使用 Visual Studio 2026，可使用主仓库中的 `tools\build-weasel.bat`。
 
-可通過快捷鍵 <kbd>Ctrl+`</kbd> 或 <kbd>F4</kbd> 呼出方案選單、切換輸入方式。
+---
 
-定製輸入法
-----------
+## 问题反馈与安全政策
 
-通過 開始菜單 » 小狼毫輸入法 訪問設定工具及常用位置。
+- **Bug 反馈 / 使用问题**：请提交到主仓库 [opnxqhxubs-max/translate-ime/issues](https://github.com/opnxqhxubs-max/translate-ime/issues)（请勿向原版小狼毫上游反馈本 fork 的问题）。
+- **Code signing policy**：见主仓库 [Code signing policy](https://github.com/opnxqhxubs-max/translate-ime#code-signing-policy)。
 
-用戶詞庫、配置文件位於 `%AppData%\Rime`，可通過菜單中的「用戶文件夾」打開。高水平玩家調教 Rime 輸入法常會用到。
+---
 
-修改詞庫、配置文件後，須「重新部署」方可生效。
+## 致谢与许可
 
-定製 Rime 的方法，請參考 Wiki [《定製指南》](https://github.com/rime/home/wiki/CustomizationGuide)。如需定製 Weasel 獨有的樣式和行為，請參考本倉庫 [Wiki 頁面](https://github.com/rime/weasel/wiki)。
+本项目遵循 **GPL-3.0** 协议（见 [LICENSE.txt](LICENSE.txt)），衷心感谢 Rime 与小狼毫上游团队及所有开源贡献者：
 
-致謝
-----
-
-### 輸入方案設計：
-
-  * 【朙月拼音】系列及【八股文】詞典
-    - 部分數據來源於 CC-CEDICT、Android 拼音、新酷音、opencc 等開源項目
-    - 維護者：佛振、瑾昀
-  * 【注音／地球拼音】
-    - 維護者：佛振、瑾昀
-  * 【倉頡五代】
-    - 發明人：朱邦復先生
-    - 碼表源自 www.chinesecj.com
-    - 構詞碼表作者：惜緣
-
-  【五笔】【粵拼】【上海／蘇州吳語】【中古漢語拼音】【國際音標】等衆多方案
-  不再以安裝包預裝形式提供。可由 <https://github.com/rime/plum> 下載安裝。
-
-### 程序設計：
-
-  * [佛振](https://github.com/lotem)
-  * [鄒旭](https://github.com/zouxu09)
-  * [Xiangyan Sun](https://github.com/wishstudio)
-  * [Prcuvu](https://github.com/Prcuvu)
-  * [nameoverflow](https://github.com/nameoverflow)
-  * [fxliang](https://github.com/fxliang)
-  * [Azuk 443](https://github.com/determ1ne)
-
-  查看更多 [代碼貢獻者](https://github.com/rime/weasel/graphs/contributors)
-
-### 美術：
-
-  * 圖標設計／[Patricivs](https://github.com/Patricivs)
-  * 配色方案／Aben、P1461、Patricivs、skoj、佛振、五磅兔
-
-### 本品引用了以下開源軟件：
-
-  * [Boost C++ Libraries](http://www.boost.org/) (Boost Software License)
-  * [curl](https://curl.haxx.se/) (MIT/X derivate license)
-  * [google-glog](https://github.com/google/glog) (BSD 3-Clause License)
-  * [Google Test](https://github.com/google/googletest) (BSD 3-Clause License)
-  * [LevelDB](https://github.com/google/leveldb) (BSD 3-Clause License)
-  * [librime](https://github.com/rime/librime) (BSD 3-Clause License)
-  * [marisa-trie](https://github.com/s-yata/marisa-trie) (BSD 2-Clause License, LGPL 2.1)
-  * [OpenCC / 開放中文轉換](https://github.com/BYVoid/OpenCC) (Apache License 2.0)
-  * [plum](https://github.com/rime/plum) (GNU Lesser General Public License v3.0)
-  * [WinSparkle](https://github.com/vslavik/winsparkle) (MIT License)
-  * [yaml-cpp](https://github.com/jbeder/yaml-cpp) (MIT License)
-  * [7-Zip](https://www.7-zip.org) (GNU LGPLv2.1+ with unRAR restriction)
-
-問題與反饋
-----------
-
-發現程序有 bug，請到 GitHub 反饋
-<https://github.com/rime/weasel/issues>
-
-歡迎提交 pull request
-<https://github.com/rime/weasel/pulls>
-
-Rime 輸入法（不限於 Windows 平臺）功能、使用方法與配置相關的問題，請反饋到
-<https://github.com/rime/home/issues>
-
-聯繫方式
---------
-
-技術交流，歡迎光臨 [Rime 代碼之家](https://github.com/rime/home)，或致信 Rime 開發者 <rimeime@gmail.com>
-
-謝謝！
+- 上游项目：[rime/weasel](https://github.com/rime/weasel)（GPL-3.0）、[rime/librime](https://github.com/rime/librime)（BSD-3-Clause）
+- 依赖组件：[Boost](https://www.boost.org/)（BSL-1.0）、[OpenCC](https://github.com/BYVoid/OpenCC)（Apache-2.0）、[LevelDB](https://github.com/google/leveldb)（BSD-3-Clause）、[yaml-cpp](https://github.com/jbeder/yaml-cpp)（MIT）、[marisa-trie](https://github.com/s-yata/marisa-trie)（BSD-2-Clause / LGPL-2.1）、[google-glog](https://github.com/google/glog)（BSD-3-Clause）、[curl](https://curl.se/)（MIT/X）、[7-Zip](https://www.7-zip.org/)（LGPL-2.1+）、[plum](https://github.com/rime/plum)（LGPL-3.0）

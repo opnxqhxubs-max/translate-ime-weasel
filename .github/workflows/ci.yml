@@ -5,6 +5,7 @@ on:
     branches:
       - '*'
     tags:
+      - 'v[0-9]+.*'
       - '[0-9]+.*'
   pull_request:
   workflow_dispatch:
@@ -99,6 +100,12 @@ jobs:
           RELEASE_BUILD: ${{ (github.repository == 'opnxqhxubs-max/translate-ime-weasel' && startsWith(github.ref, 'refs/tags/')) && '1' || '' }}
         run: |
           $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REF -match '^refs/tags/v?([0-9]+)\.([0-9]+)\.([0-9]+)(?:\.([0-9]+))?') {
+            $env:VERSION_MAJOR = $Matches[1]
+            $env:VERSION_MINOR = $Matches[2]
+            $env:VERSION_PATCH = $Matches[3]
+            $env:WEASEL_BUILD  = if ($Matches[4]) { $Matches[4] } else { '0' }
+          }
           .\build.bat arm64 installer
 
       - name: Test language profile helper
