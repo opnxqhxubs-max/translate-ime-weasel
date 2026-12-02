@@ -137,10 +137,28 @@ jobs:
           merge-multiple: true
           path: release-files
 
+      - name: Generate SHA256SUMS
+        run: |
+          cd release-files
+          sha256sum translate-ime*.exe debug_symbols.7z > SHA256SUMS.txt
+
       - name: Release (stable)
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          draft: true
+          draft: false
+          generate_release_notes: true
+          body: |
+            ## 翻译输入法安装包（Windows 10 / 11）
+
+            1. 下载下方 `translate-ime-*-installer.exe` 并双击安装（支持与正版小狼毫同时安装，默认用户目录为 `%APPDATA%\TranslateIME`）。
+            2. 前往主仓库 [translate-ime Releases](https://github.com/opnxqhxubs-max/translate-ime/releases/latest) 下载 `TranslatorAgent-*-win-x64.zip`，解压后先双击 `apply-ime-config.bat`，再运行 `TranslatorAgent.exe`。
+
+            完整新手教程与卸载说明请见主仓库 [README.md](https://github.com/opnxqhxubs-max/translate-ime#readme)。
+
+            ### Code signing policy
+
+            See the [Code signing policy](https://github.com/opnxqhxubs-max/translate-ime#code-signing-policy) on the main project homepage.
           files: |
             release-files/translate-ime*.exe
             release-files/debug_symbols.7z
+            release-files/SHA256SUMS.txt
